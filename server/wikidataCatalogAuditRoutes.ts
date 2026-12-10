@@ -73,6 +73,10 @@ export const createWikidataCatalogAuditRouter = () => {
   router.use(verifyFirebaseAdmin, rateLimit);
 
   router.post("/lost-films/sync", async (req, res) => {
+    if (req.body?.auditFilter !== "lost_film") {
+      return res.status(400).json({ error: "A sincronização só é permitida durante a auditoria específica Lost film." });
+    }
+
     const rawQids = Array.isArray(req.body?.qids) ? req.body.qids : [];
     const qids = [...new Set(rawQids.map((value: unknown) =>
       typeof value === "string" ? value.trim().toUpperCase() : ""
