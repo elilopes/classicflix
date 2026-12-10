@@ -23,6 +23,7 @@ import { setupGameSockets } from "./server/gameSockets.ts";
 import { createGeminiRouter } from "./server/geminiRoutes.ts";
 import { createTranslateRouter } from "./server/translateRoutes.ts";
 import { createWikidataDescriptionRouter } from "./server/wikidataDescriptionRoutes.ts";
+import { createWikidataImportRouter } from "./server/wikidataImportRoutes.ts";
 import { createWikidataCatalogAuditRouter } from "./server/wikidataCatalogAuditRoutes.ts";
 import { createWikidataTitleRecoveryRouter } from "./server/wikidataTitleRecoveryRoutes.ts";
 import { createSocialMediaRouter } from "./server/socialMediaRoutes.ts";
@@ -250,6 +251,7 @@ async function startServer() {
   app.use("/api/gemini", createGeminiRouter());
   app.use("/api/translate", createTranslateRouter());
   app.use("/api/admin/wikidata-descriptions", createWikidataDescriptionRouter());
+  app.use("/api/admin/wikidata-import", createWikidataImportRouter());
   app.use("/api/admin/wikidata-catalog-audit", createWikidataCatalogAuditRouter());
   app.use("/api/admin/wikidata-title-recovery", createWikidataTitleRecoveryRouter());
   app.use("/api/social-media", createSocialMediaRouter());
