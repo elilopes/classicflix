@@ -345,7 +345,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     }
   };
 
-  const filteredResults = filter === "all" ? results : results.filter((item) => item.classification === filter);
+  const filteredResults = results.filter((item) => matchesAuditFilter(item, filter));
   const pageCount = Math.max(1, Math.ceil(filteredResults.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount - 1);
   const visibleResults = filteredResults.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
