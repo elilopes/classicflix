@@ -14,13 +14,11 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
-  where
 } from '../firebase';
 import { auth } from '../firebase';
 
 interface Message {
   id: string;
-  movieId: string;
   userId: string;
   userName: string;
   message: string;
@@ -72,17 +70,13 @@ export const WatchPartyChat: React.FC<WatchPartyChatProps> = ({ roomId }) => {
     presenceSnapshotRef.current = [];
     setViewerCount(0);
     const sessionId = createSessionId();
-    const presenceRef = doc(db, 'watch_presence', sessionId);
-    const presenceQuery = query(
-      collection(db, 'watch_presence'),
-      where('movieId', '==', roomId)
-    );
+    const presenceRef = doc(db, 'watch_rooms', roomId, 'presence', sessionId);
+    const presenceQuery = query(collection(db, 'watch_rooms', roomId, 'presence'));
     let active = true;
 
     const heartbeat = async () => {
       try {
         await setDoc(presenceRef, {
-          movieId: roomId,
           userId: user.uid,
           userName: user.displayName || user.email?.split('@')[0] || 'Espectador',
           sessionId,
@@ -142,8 +136,7 @@ export const WatchPartyChat: React.FC<WatchPartyChatProps> = ({ roomId }) => {
     }
 
     const messagesQuery = query(
-      collection(db, 'watch_party_messages'),
-      where('movieId', '==', roomId),
+      collection(db, 'watch_rooms', roomId, 'messages'),
       orderBy('createdAt', 'desc'),
       limit(100)
     );
