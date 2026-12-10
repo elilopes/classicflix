@@ -7,6 +7,8 @@ import type { Movie } from "../types";
 type AuditResult = {
   wikidataid: string;
   catalogTitle: string;
+  catalogOriginalTitle: string;
+  catalogTitlePt: string;
   entityExists: boolean;
   wikidataLabelEn: string;
   wikidataLabelPt: string;
@@ -46,11 +48,11 @@ const titleClaims = (claims: any): string[] =>
     .filter((value: any) => value && typeof value.text === "string")
     .map((value: any) => value.text);
 
-function classifyEntity(qid: string, entity: any, catalogTitle: string): AuditResult {
+function classifyEntity(qid: string, entity: any, catalogTitle: string, catalogOriginalTitle: string, catalogTitlePt: string): AuditResult {
   const exists = Boolean(entity && !entity.missing && entity.id === qid);
   if (!exists) {
     return {
-      wikidataid: qid, catalogTitle, entityExists: false, wikidataLabelEn: "", wikidataLabelPt: "",
+      wikidataid: qid, catalogTitle, catalogOriginalTitle, catalogTitlePt, entityExists: false, wikidataLabelEn: "", wikidataLabelPt: "",
       titleP1476: [], p31Qids: [], p6216Qids: [], p793Qids: [], lostFilm: false, visualProduction: false, publicDomain: false,
       titleMatchesP1476: null, titleMatchesLabel: null, classification: "invalid_qid", error: "QID não encontrado no Wikidata.",
     };
@@ -68,12 +70,15 @@ function classifyEntity(qid: string, entity: any, catalogTitle: string): AuditRe
   const documentaryFilm = p31Qids.includes("Q11424") && genres.includes(DOCUMENTARY_GENRE_QID);
   const visualProduction = p31Qids.some((id) => VISUAL_INSTANCE_QIDS.has(id)) || documentaryFilm;
   const publicDomain = p6216Qids.includes(PUBLIC_DOMAIN_QID);
-  const normalizedCatalog = normalize(catalogTitle || "");
+  // P1476 is compared only with originaltitle; labels are compared with their matching language columns.
+  const normalizedOriginal = normalize(catalogOriginalTitle || "");
   const titleMatchesP1476 = titleP1476.length
-    ? titleP1476.some((title) => normalize(title) === normalizedCatalog)
+    ? (normalizedOriginal ? titleP1476.some((title) => normalize(title) === normalizedOriginal) : false)
     : null;
-  const titleMatchesLabel = [labelEn, labelPt].filter(Boolean)
-    .some((label) => normalize(label) === normalizedCatalog);
+  const labelComparisons: boolean[] = [];
+  if (labelEn && catalogTitle) labelComparisons.push(normalize(labelEn) === normalize(catalogTitle));
+  if (labelPt && catalogTitlePt) labelComparisons.push(normalize(labelPt) === normalize(catalogTitlePt));
+  const titleMatchesLabel = labelComparisons.length ? labelComparisons.some(Boolean) : null;
 
   let classification = "valid_visual_public_domain";
   if (lostFilm) classification = "lost_film";
@@ -84,7 +89,7 @@ function classifyEntity(qid: string, entity: any, catalogTitle: string): AuditRe
   else if (titleMatchesP1476 === null) classification = "missing_title_property";
 
   return {
-    wikidataid: qid, catalogTitle, entityExists: true, wikidataLabelEn: labelEn, wikidataLabelPt: labelPt,
+    wikidataid: qid, catalogTitle, catalogOriginalTitle, catalogTitlePt, entityExists: true, wikidataLabelEn: labelEn, wikidataLabelPt: labelPt,
     titleP1476, p31Qids, p6216Qids, p793Qids, lostFilm, visualProduction, publicDomain,
     titleMatchesP1476, titleMatchesLabel, classification,
   };
@@ -156,7 +161,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
       const identity = valid ? qid : `invalid:${movie.id || index}`;
       if (seen.has(identity)) return [];
       seen.add(identity);
-      return [{ qid, title: String(movie.title || ""), valid, qidStatus: !qid ? "missing_qid" : valid ? "valid" : "invalid_qid" }];
+      return [{ qid, title: String(movie.title || ""), originalTitle: String(movie.originalTitle || movie.originaltitle || ""), titlePt: String(movie.titlePt || movie.titlept || ""), valid, qidStatus: !qid ? "missing_qid" : valid ? "valid" : "invalid_qid" }];
     });
   }, [movies]);
 
@@ -193,7 +198,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     const candidatesToCheck = localOnlyFilter ? [] : validCandidates;
     const invalidToInclude = invalidCandidates.filter((item) => targetFilter === "all" || item.qidStatus === targetFilter);
     const collected: AuditResult[] = invalidToInclude.map((item) => ({
-      wikidataid: item.qid || "(vazio)", catalogTitle: item.title, entityExists: false,
+      wikidataid: item.qid || "(vazio)", catalogTitle: item.title, catalogOriginalTitle: item.originalTitle, catalogTitlePt: item.titlePt, entityExists: false,
       wikidataLabelEn: "", wikidataLabelPt: "", titleP1476: [], p31Qids: [], p6216Qids: [], p793Qids: [], lostFilm: false,
       visualProduction: false, publicDomain: false, titleMatchesP1476: null, titleMatchesLabel: null,
       classification: item.qidStatus,
@@ -254,12 +259,12 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         for (const item of batch) {
           const entity = entities[item.qid];
           try {
-            const auditResult = classifyEntity(item.qid, entity, item.title);
+            const auditResult = classifyEntity(item.qid, entity, item.title, item.originalTitle, item.titlePt);
             if (auditResult.lostFilm) lostFilmQids.push(item.qid);
             if (matchesAuditFilter(auditResult, targetFilter)) collected.push(auditResult);
           } catch {
             const failedResult: AuditResult = {
-              wikidataid: item.qid, catalogTitle: item.title, entityExists: Boolean(entity),
+              wikidataid: item.qid, catalogTitle: item.title, catalogOriginalTitle: item.originalTitle, catalogTitlePt: item.titlePt, entityExists: Boolean(entity),
               wikidataLabelEn: "", wikidataLabelPt: "", titleP1476: [], p31Qids: [], p6216Qids: [], p793Qids: [], lostFilm: false,
               visualProduction: false, publicDomain: false, titleMatchesP1476: null,
               titleMatchesLabel: null, classification: "api_error", error: "Não foi possível interpretar a entidade.",
