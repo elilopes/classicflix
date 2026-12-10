@@ -13,6 +13,8 @@ type AuditResult = {
   titleP1476: string[];
   p31Qids: string[];
   p6216Qids: string[];
+  p793Qids: string[];
+  lostFilm: boolean;
   visualProduction: boolean;
   publicDomain: boolean;
   titleMatchesP1476: boolean | null;
@@ -28,6 +30,7 @@ const VISUAL_INSTANCE_QIDS = new Set([
 ]);
 const DOCUMENTARY_GENRE_QID = "Q93204";
 const PUBLIC_DOMAIN_QID = "Q19652";
+const LOST_FILM_QID = "Q1268687";
 
 const normalize = (value: string) =>
   value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase().replace(/\s+/g, " ");
@@ -48,7 +51,7 @@ function classifyEntity(qid: string, entity: any, catalogTitle: string): AuditRe
   if (!exists) {
     return {
       wikidataid: qid, catalogTitle, entityExists: false, wikidataLabelEn: "", wikidataLabelPt: "",
-      titleP1476: [], p31Qids: [], p6216Qids: [], visualProduction: false, publicDomain: false,
+      titleP1476: [], p31Qids: [], p6216Qids: [], p793Qids: [], lostFilm: false, visualProduction: false, publicDomain: false,
       titleMatchesP1476: null, titleMatchesLabel: null, classification: "qid_not_found",
     };
   }
@@ -56,6 +59,8 @@ function classifyEntity(qid: string, entity: any, catalogTitle: string): AuditRe
   const claims = entity.claims || {};
   const p31Qids = claimEntityIds(claims, "P31");
   const p6216Qids = claimEntityIds(claims, "P6216");
+  const p793Qids = claimEntityIds(claims, "P793");
+  const lostFilm = p793Qids.includes(LOST_FILM_QID);
   const genres = claimEntityIds(claims, "P136");
   const titleP1476 = titleClaims(claims);
   const labelEn = entity.labels?.en?.value || "";
@@ -71,7 +76,8 @@ function classifyEntity(qid: string, entity: any, catalogTitle: string): AuditRe
     .some((label) => normalize(label) === normalizedCatalog);
 
   let classification = "valid_visual_public_domain";
-  if (!visualProduction) classification = p31Qids.length ? "not_visual_production" : "missing_instance";
+  if (lostFilm) classification = "lost_film";
+  else if (!visualProduction) classification = p31Qids.length ? "not_visual_production" : "missing_instance";
   else if (!p6216Qids.length) classification = "missing_copyright_status";
   else if (!publicDomain) classification = "not_public_domain";
   else if (titleMatchesP1476 === false) classification = "title_mismatch";
@@ -79,13 +85,16 @@ function classifyEntity(qid: string, entity: any, catalogTitle: string): AuditRe
 
   return {
     wikidataid: qid, catalogTitle, entityExists: true, wikidataLabelEn: labelEn, wikidataLabelPt: labelPt,
-    titleP1476, p31Qids, p6216Qids, visualProduction, publicDomain,
+    titleP1476, p31Qids, p6216Qids, p793Qids, lostFilm, visualProduction, publicDomain,
     titleMatchesP1476, titleMatchesLabel, classification,
   };
 }
 
 const classificationLabel: Record<string, string> = {
   valid_visual_public_domain: "Produção visual em domínio público",
+  lost_film: "Lost film (P793 = Q1268687)",
+  missing_qid: "QID ausente",
+  invalid_qid: "QID inválido (formato incorreto)",
   not_visual_production: "Não é produção visual aceita",
   missing_instance: "Sem instância P31",
   missing_copyright_status: "Sem situação P6216",
@@ -101,7 +110,9 @@ const DELETABLE_CLASSIFICATIONS = new Set(["not_visual_production", "missing_ins
 
 const matchesAuditFilter = (item: AuditResult, filter: string): boolean => {
   if (filter === "all") return true;
+  if (filter === "missing_qid") return item.classification === "missing_qid";
   if (filter === "invalid_qid") return item.classification === "invalid_qid";
+  if (filter === "lost_film") return item.lostFilm;
   if (filter === "qid_not_found") return item.classification === "qid_not_found";
   if (filter === "api_error") return item.classification === "api_error";
   if (filter === "missing_instance") return item.entityExists && item.p31Qids.length === 0;
@@ -131,6 +142,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [filter, setFilter] = useState("all");
   const [auditFilter, setAuditFilter] = useState("all");
+  const [lostFilmUpdatedCount, setLostFilmUpdatedCount] = useState(0);
   const [page, setPage] = useState(0);
   const PAGE_SIZE = 100;
   const pauseRef = useRef(false);
@@ -146,7 +158,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
       const identity = valid ? qid : `invalid:${movie.id || index}`;
       if (seen.has(identity)) return [];
       seen.add(identity);
-      return [{ qid, title: String(movie.title || ""), valid }];
+      return [{ qid, title: String(movie.title || ""), valid, qidStatus: !qid ? "missing_qid" : valid ? "valid" : "invalid_qid" }];
     });
   }, [movies]);
 
@@ -169,31 +181,35 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     setIsPaused(false);
     setError("");
     setStatusMessage("");
+    setLostFilmUpdatedCount(0);
     setConfirmDeleteQid(null);
     setResults([]);
     setPage(0);
     setProgress({ checked: 0, total: candidates.length });
     pauseRef.current = false;
     cancelRef.current = false;
-    const invalidCandidates = candidates.filter((item) => !item.valid);
-    const validCandidates = candidates.filter((item) => item.valid);
-    const candidatesToCheck = targetFilter === "invalid_qid" ? [] : validCandidates;
-    const invalidToInclude = invalidCandidates.filter((item) => targetFilter === "all" || targetFilter === "invalid_qid");
+    const invalidCandidates = candidates.filter((item) => item.qidStatus !== "valid");
+    const validCandidates = candidates.filter((item) => item.qidStatus === "valid");
+    const localOnlyFilter = ["missing_qid", "invalid_qid"].includes(targetFilter);
+    const candidatesToCheck = localOnlyFilter ? [] : validCandidates;
+    const invalidToInclude = invalidCandidates.filter((item) => targetFilter === "all" || item.qidStatus === targetFilter);
     const collected: AuditResult[] = invalidToInclude.map((item) => ({
       wikidataid: item.qid || "(vazio)", catalogTitle: item.title, entityExists: false,
-      wikidataLabelEn: "", wikidataLabelPt: "", titleP1476: [], p31Qids: [], p6216Qids: [],
+      wikidataLabelEn: "", wikidataLabelPt: "", titleP1476: [], p31Qids: [], p6216Qids: [], p793Qids: [], lostFilm: false,
       visualProduction: false, publicDomain: false, titleMatchesP1476: null, titleMatchesLabel: null,
-      classification: "invalid_qid",
+      classification: item.qidStatus,
     }));
     const initialResults = collected.filter((item) => matchesAuditFilter(item, targetFilter));
     collected.splice(0, collected.length, ...initialResults);
     setResults([...collected]);
     let checkedCount = invalidToInclude.length;
-    const auditTotal = targetFilter === "invalid_qid" ? invalidToInclude.length : candidates.length;
+    const auditTotal = localOnlyFilter ? invalidToInclude.length : candidates.length;
     setProgress({ checked: checkedCount, total: auditTotal });
     try {
-      if (targetFilter === "invalid_qid") {
-        setStatusMessage("Auditoria específica concluída localmente: nenhum acesso ao Wikidata foi necessário.");
+      if (localOnlyFilter) {
+        setStatusMessage(targetFilter === "missing_qid"
+          ? "Auditoria de QIDs ausentes concluída. Registros sem identificador foram identificados no catálogo."
+          : "Auditoria de formato de QID concluída. QIDs malformados foram identificados; a existência de QIDs válidos é verificada no Wikidata.");
       }
       const token = candidatesToCheck.length ? await user.getIdToken() : "";
       let transientRetries = 0;
@@ -225,15 +241,17 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         if (cancelRef.current) break;
         transientRetries = 0;
         const entities = payload.entities || {};
+        const lostFilmQids: string[] = [];
         for (const item of batch) {
           const entity = entities[item.qid];
           try {
             const auditResult = classifyEntity(item.qid, entity, item.title);
+            if (auditResult.lostFilm) lostFilmQids.push(item.qid);
             if (matchesAuditFilter(auditResult, targetFilter)) collected.push(auditResult);
           } catch {
             const failedResult: AuditResult = {
               wikidataid: item.qid, catalogTitle: item.title, entityExists: Boolean(entity),
-              wikidataLabelEn: "", wikidataLabelPt: "", titleP1476: [], p31Qids: [], p6216Qids: [],
+              wikidataLabelEn: "", wikidataLabelPt: "", titleP1476: [], p31Qids: [], p6216Qids: [], p793Qids: [], lostFilm: false,
               visualProduction: false, publicDomain: false, titleMatchesP1476: null,
               titleMatchesLabel: null, classification: "api_error", error: "Não foi possível interpretar a entidade.",
             };
@@ -242,6 +260,21 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         }
         checkedCount += batch.length;
         setResults([...collected]);
+        if (lostFilmQids.length) {
+          try {
+            const syncResponse = await fetch("/api/admin/wikidata-catalog-audit/lost-films/sync", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+              body: JSON.stringify({ qids: lostFilmQids }),
+            });
+            const syncPayload = await syncResponse.json().catch(() => ({}));
+            if (!syncResponse.ok) throw new Error(syncPayload.error || "Falha ao atualizar o tipo lost film no Supabase.");
+            setLostFilmUpdatedCount((count) => count + Number(syncPayload.updated || 0));
+            setStatusMessage(Number(syncPayload.updated || 0) + " produção(ões) atualizada(s) com type = lost film no Supabase.");
+          } catch (syncError: any) {
+            setError("Foram encontrados registros lost film no Wikidata, mas não foi possível atualizar movies.type no Supabase: " + (syncError?.message || String(syncError)));
+          }
+        }
         setProgress({ checked: checkedCount, total: auditTotal });
         await new Promise((resolve) => window.setTimeout(resolve, 1100));
       }
@@ -260,7 +293,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
 
   const exportCsv = () => {
     const columns = ["wikidataid", "catalogTitle", "classification", "wikidataLabelEn", "wikidataLabelPt",
-      "titleP1476", "p31Qids", "p6216Qids", "visualProduction", "publicDomain", "titleMatchesP1476", "titleMatchesLabel"];
+      "titleP1476", "p31Qids", "p6216Qids", "p793Qids", "lostFilm", "visualProduction", "publicDomain", "titleMatchesP1476", "titleMatchesLabel"];
     const quote = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
     const csv = [columns.join(","), ...results.map((item) => columns.map((key) => {
       const value = (item as any)[key];
@@ -379,13 +412,16 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
             disabled={isRunning}
           >
             <option value="all">Auditoria completa (todas as verificações)</option>
+            <option value="missing_qid">QID ausente (sem wikidataid)</option>
+            <option value="invalid_qid">QID inválido (formato incorreto)</option>
+            <option value="lost_film">Lost film (P793 = Q1268687)</option>
             {Object.entries(classificationLabel).map(([key, label]) => (
               <option key={key} value={key}>{label}</option>
             ))}
           </select>
           <div className="form-text text-secondary">
             A auditoria específica apresenta somente os registros que correspondem à situação selecionada.
-            Para situações que dependem do Wikidata, os QIDs válidos ainda precisam ser consultados.
+            QID ausente e formato inválido são detectados no catálogo; QIDs válidos são consultados no Wikidata. Produções com P793 = Q1268687 são preservadas e recebem movies.type = lost film.
           </div>
         </div>
         <div className="d-flex flex-wrap gap-2">
@@ -433,7 +469,11 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
               <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-danger">{summary.invalidType}</strong><div className="small text-secondary">Instância inválida</div></div></div>
               <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-warning">{summary.nonPublic}</strong><div className="small text-secondary">Direitos não PD</div></div></div>
               <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-info">{summary.titleIssues}</strong><div className="small text-secondary">Problemas de título</div></div></div>
-              <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-danger">{summary.missing + summary.invalidQid}</strong><div className="small text-secondary">QID inválido/inexistente</div></div></div>
+              <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-danger">{results.filter((item) => item.classification === "missing_qid").length}</strong><div className="small text-secondary">QID ausente</div></div></div>
+              <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-danger">{summary.invalidQid}</strong><div className="small text-secondary">QID inválido</div></div></div>
+              <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-warning">{summary.missing}</strong><div className="small text-secondary">QID não encontrado</div></div></div>
+              <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-info">{results.filter((item) => item.lostFilm).length}</strong><div className="small text-secondary">Lost film encontrado</div></div></div>
+              <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-success">{lostFilmUpdatedCount}</strong><div className="small text-secondary">Tipo atualizado no Supabase</div></div></div>
               <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-secondary">{summary.errors}</strong><div className="small text-secondary">Erros</div></div></div>
             </div>
           </div>
@@ -522,7 +562,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
                           title="Selecionar todos os filtrados"
                         />
                       </th>
-                      <th>QID / título do catálogo</th><th>Label Wikidata</th><th>P1476</th><th>P31</th><th>P6216</th><th>Resultado</th><th className="text-end">Ações</th>
+                      <th>QID / título do catálogo</th><th>Label Wikidata</th><th>P1476</th><th>P31</th><th>P6216</th><th>P793</th><th>Resultado</th><th className="text-end">Ações</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -551,6 +591,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
                           <td className="small">{item.titleP1476.join(" / ") || "—"}<div className="text-secondary">{item.titleMatchesP1476 === null ? "P1476 ausente" : item.titleMatchesP1476 ? "Título confere" : "Título diverge"}</div></td>
                           <td className="small">{item.p31Qids.join(", ") || "—"}<div className="text-secondary">{item.visualProduction ? "Audiovisual" : "Não reconhecida"}</div></td>
                           <td className="small">{item.p6216Qids.join(", ") || "—"}<div className="text-secondary">{item.publicDomain ? "Domínio público" : "Não confirmado"}</div></td>
+                          <td className="small">{item.p793Qids.join(", ") || "—"}<div className="text-secondary">{item.lostFilm ? "Lost film" : "Sem lost film"}</div></td>
                           <td className="small">{classificationLabel[item.classification] || item.classification}</td>
                           <td className="small text-end text-nowrap">
                             {canDelete ? (
@@ -609,7 +650,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         </>
       )}
       <div className="small text-secondary">
-        <AlertTriangle size={13} className="me-1" /> A classificação de domínio público exige P6216 = Q19652. Valores ausentes ou diferentes são sinalizados, nunca presumidos como domínio público.
+        <AlertTriangle size={13} className="me-1" /> A classificação de domínio público exige P6216 = Q19652. Exceção de catálogo: produções com P793 = Q1268687 (lost film) são preservadas e têm movies.type atualizado para lost film, sem presumir que sejam de domínio público.
       </div>
     </div>
   );
