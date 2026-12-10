@@ -245,6 +245,9 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         setProgress({ checked: checkedCount, total: auditTotal });
         await new Promise((resolve) => window.setTimeout(resolve, 1100));
       }
+      if (!cancelRef.current && collected.length === 0) {
+        setStatusMessage("Auditoria específica concluída: nenhum registro corresponde à situação selecionada.");
+      }
     } catch (caught: any) {
       setError(caught?.message || String(caught));
     } finally {
@@ -386,7 +389,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
           </div>
         </div>
         <div className="d-flex flex-wrap gap-2">
-          <button className="btn btn-info fw-bold d-flex align-items-center gap-2" onClick={() => runAudit("all")} disabled={isRunning}>
+          <button className="btn btn-info fw-bold d-flex align-items-center gap-2" onClick={() => { setFilter("all"); void runAudit("all"); }} disabled={isRunning}>
             {isRunning ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
             {results.length ? "Executar auditoria novamente" : "Iniciar auditoria completa"}
           </button>
