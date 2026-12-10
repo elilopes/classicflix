@@ -72,8 +72,8 @@ function classifyEntity(qid: string, entity: any, catalogTitle: string, catalogO
   const publicDomain = p6216Qids.includes(PUBLIC_DOMAIN_QID);
   // P1476 is compared only with originaltitle; labels are compared with their matching language columns.
   const normalizedOriginal = normalize(catalogOriginalTitle || "");
-  const titleMatchesP1476 = titleP1476.length
-    ? (normalizedOriginal ? titleP1476.some((title) => normalize(title) === normalizedOriginal) : false)
+  const titleMatchesP1476 = titleP1476.length && normalizedOriginal
+    ? titleP1476.some((title) => normalize(title) === normalizedOriginal)
     : null;
   const labelComparisons: boolean[] = [];
   if (labelEn && catalogTitle) labelComparisons.push(normalize(labelEn) === normalize(catalogTitle));
@@ -86,7 +86,8 @@ function classifyEntity(qid: string, entity: any, catalogTitle: string, catalogO
   else if (!p6216Qids.length) classification = "missing_copyright_status";
   else if (!publicDomain) classification = "not_public_domain";
   else if (titleMatchesP1476 === false) classification = "title_mismatch";
-  else if (titleMatchesP1476 === null) classification = "missing_title_property";
+  else if (!titleP1476.length) classification = "missing_title_property";
+  else if (!normalizedOriginal) classification = "missing_catalog_originaltitle";
 
   return {
     wikidataid: qid, catalogTitle, catalogOriginalTitle, catalogTitlePt, entityExists: true, wikidataLabelEn: labelEn, wikidataLabelPt: labelPt,
@@ -106,6 +107,7 @@ const classificationLabel: Record<string, string> = {
   not_public_domain: "Não está classificada como domínio público",
   title_mismatch: "Título divergente de P1476",
   missing_title_property: "Sem propriedade P1476",
+  missing_catalog_originaltitle: "P1476 existe, mas originaltitle está vazio",
   api_error: "Erro na consulta",
 };
 
@@ -123,6 +125,7 @@ const matchesAuditFilter = (item: AuditResult, filter: string): boolean => {
   if (filter === "not_public_domain") return item.entityExists && item.p6216Qids.length > 0 && !item.publicDomain;
   if (filter === "title_mismatch") return item.entityExists && item.titleMatchesP1476 === false;
   if (filter === "missing_title_property") return item.entityExists && item.titleP1476.length === 0;
+  if (filter === "missing_catalog_originaltitle") return item.entityExists && item.titleP1476.length > 0 && !item.catalogOriginalTitle.trim();
   return item.classification === filter;
 };
 
