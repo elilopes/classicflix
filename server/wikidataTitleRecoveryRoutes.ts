@@ -242,7 +242,14 @@ export function createWikidataTitleRecoveryRouter() {
         getCounts(client),
       ]);
       if (error) throw error;
-      if (job?.status === "running" && !job.paused) ensureWorker(client);
+      if (job?.status === "running" && !job.paused) {
+        // Recover claims left processing by a runtime restart or terminated worker.
+        await client.from("wikidata_title_recovery_queue").update({
+          status: "pending", locked_at: null, next_retry_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }).eq("status", "processing").lt("locked_at", new Date(Date.now() - 5 * 60 * 1000).toISOString());
+        ensureWorker(client);
+      }
       return res.json({ job: job || null, counts });
     } catch (error: any) {
       return res.status(503).json({ error: error?.message || "Não foi possível consultar o processamento." });
