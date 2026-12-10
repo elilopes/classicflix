@@ -99,6 +99,20 @@ const classificationLabel: Record<string, string> = {
 
 const DELETABLE_CLASSIFICATIONS = new Set(["not_visual_production", "missing_instance"]);
 
+const matchesAuditFilter = (item: AuditResult, filter: string): boolean => {
+  if (filter === "all") return true;
+  if (filter === "invalid_qid") return item.classification === "invalid_qid";
+  if (filter === "qid_not_found") return item.classification === "qid_not_found";
+  if (filter === "api_error") return item.classification === "api_error";
+  if (filter === "missing_instance") return item.entityExists && item.p31Qids.length === 0;
+  if (filter === "not_visual_production") return item.entityExists && item.p31Qids.length > 0 && !item.visualProduction;
+  if (filter === "missing_copyright_status") return item.entityExists && item.p6216Qids.length === 0;
+  if (filter === "not_public_domain") return item.entityExists && item.p6216Qids.length > 0 && !item.publicDomain;
+  if (filter === "title_mismatch") return item.entityExists && item.titleMatchesP1476 === false;
+  if (filter === "missing_title_property") return item.entityExists && item.titleP1476.length === 0;
+  return item.classification === filter;
+};
+
 interface Props {
   movies: Movie[];
   onRefresh?: () => void;
@@ -116,6 +130,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
   const [selectedQids, setSelectedQids] = useState<Set<string>>(new Set());
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [filter, setFilter] = useState("all");
+  const [auditFilter, setAuditFilter] = useState("all");
   const [page, setPage] = useState(0);
   const PAGE_SIZE = 100;
   const pauseRef = useRef(false);
@@ -145,7 +160,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     errors: results.filter((item) => item.classification === "api_error").length,
   }), [results]);
 
-  const runAudit = async () => {
+  const runAudit = async (targetFilter = "all") => {
     const user = auth.currentUser;
     if (!user) { setError("Entre com a conta Google autorizada para executar a auditoria."); return; }
     if (!candidates.length) { setError("O catálogo não possui registros para auditar."); return; }
@@ -162,23 +177,32 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     cancelRef.current = false;
     const invalidCandidates = candidates.filter((item) => !item.valid);
     const validCandidates = candidates.filter((item) => item.valid);
-    const collected: AuditResult[] = invalidCandidates.map((item) => ({
+    const candidatesToCheck = targetFilter === "invalid_qid" ? [] : validCandidates;
+    const invalidToInclude = invalidCandidates.filter((item) => targetFilter === "all" || targetFilter === "invalid_qid");
+    const collected: AuditResult[] = invalidToInclude.map((item) => ({
       wikidataid: item.qid || "(vazio)", catalogTitle: item.title, entityExists: false,
       wikidataLabelEn: "", wikidataLabelPt: "", titleP1476: [], p31Qids: [], p6216Qids: [],
       visualProduction: false, publicDomain: false, titleMatchesP1476: null, titleMatchesLabel: null,
       classification: "invalid_qid",
     }));
+    const initialResults = collected.filter((item) => matchesAuditFilter(item, targetFilter));
+    collected.splice(0, collected.length, ...initialResults);
     setResults([...collected]);
-    setProgress({ checked: collected.length, total: candidates.length });
+    let checkedCount = invalidToInclude.length;
+    const auditTotal = targetFilter === "invalid_qid" ? invalidToInclude.length : candidates.length;
+    setProgress({ checked: checkedCount, total: auditTotal });
     try {
-      const token = await user.getIdToken();
+      if (targetFilter === "invalid_qid") {
+        setStatusMessage("Auditoria específica concluída localmente: nenhum acesso ao Wikidata foi necessário.");
+      }
+      const token = candidatesToCheck.length ? await user.getIdToken() : "";
       let transientRetries = 0;
-      for (let offset = 0; offset < validCandidates.length; offset += 50) {
+      for (let offset = 0; offset < candidatesToCheck.length; offset += 50) {
         while (pauseRef.current && !cancelRef.current) {
           await new Promise((resolve) => window.setTimeout(resolve, 300));
         }
         if (cancelRef.current) break;
-        const batch = validCandidates.slice(offset, offset + 50);
+        const batch = candidatesToCheck.slice(offset, offset + 50);
         const response = await fetch("/api/admin/wikidata-catalog-audit/batch", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -204,18 +228,21 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         for (const item of batch) {
           const entity = entities[item.qid];
           try {
-            collected.push(classifyEntity(item.qid, entity, item.title));
+            const auditResult = classifyEntity(item.qid, entity, item.title);
+            if (matchesAuditFilter(auditResult, targetFilter)) collected.push(auditResult);
           } catch {
-            collected.push({
+            const failedResult: AuditResult = {
               wikidataid: item.qid, catalogTitle: item.title, entityExists: Boolean(entity),
               wikidataLabelEn: "", wikidataLabelPt: "", titleP1476: [], p31Qids: [], p6216Qids: [],
               visualProduction: false, publicDomain: false, titleMatchesP1476: null,
               titleMatchesLabel: null, classification: "api_error", error: "Não foi possível interpretar a entidade.",
-            });
+            };
+            if (matchesAuditFilter(failedResult, targetFilter)) collected.push(failedResult);
           }
         }
+        checkedCount += batch.length;
         setResults([...collected]);
-        setProgress({ checked: collected.length, total: candidates.length });
+        setProgress({ checked: checkedCount, total: auditTotal });
         await new Promise((resolve) => window.setTimeout(resolve, 1100));
       }
     } catch (caught: any) {
@@ -336,10 +363,40 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         <div className="small text-secondary mb-3">
           {candidates.length.toLocaleString("pt-BR")} registros encontrados no catálogo carregado. Consulta em lotes de 50 entidades.
         </div>
+        <div className="mb-3">
+          <label htmlFor="wikidata-audit-filter" className="form-label small text-secondary mb-1">
+            Tipo de auditoria
+          </label>
+          <select
+            id="wikidata-audit-filter"
+            className="form-select form-select-sm bg-dark border-secondary text-white"
+            style={{ maxWidth: 420 }}
+            value={auditFilter}
+            onChange={(event) => setAuditFilter(event.target.value)}
+            disabled={isRunning}
+          >
+            <option value="all">Auditoria completa (todas as verificações)</option>
+            {Object.entries(classificationLabel).map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </select>
+          <div className="form-text text-secondary">
+            A auditoria específica apresenta somente os registros que correspondem à situação selecionada.
+            Para situações que dependem do Wikidata, os QIDs válidos ainda precisam ser consultados.
+          </div>
+        </div>
         <div className="d-flex flex-wrap gap-2">
-          <button className="btn btn-info fw-bold d-flex align-items-center gap-2" onClick={runAudit} disabled={isRunning}>
+          <button className="btn btn-info fw-bold d-flex align-items-center gap-2" onClick={() => runAudit("all")} disabled={isRunning}>
             {isRunning ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
             {results.length ? "Executar auditoria novamente" : "Iniciar auditoria completa"}
+          </button>
+          <button
+            className="btn btn-outline-info fw-bold d-flex align-items-center gap-2"
+            onClick={() => { setFilter(auditFilter); void runAudit(auditFilter); }}
+            disabled={isRunning || auditFilter === "all"}
+            title={auditFilter === "all" ? "Selecione uma situação específica" : "Executar somente a verificação selecionada"}
+          >
+            <ShieldCheck size={16} /> Auditar situação selecionada
           </button>
           {isRunning && (
             <button className="btn btn-outline-warning d-flex align-items-center gap-2" onClick={() => {
