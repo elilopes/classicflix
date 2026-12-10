@@ -13,7 +13,7 @@ const getSupabaseAdminClient = (): SupabaseClient => {
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !serviceKey) {
     const err = new Error(
-      "SUPABASE_SERVICE_ROLE_KEY não está configurada no servidor para excluir registros."
+      "SUPABASE_SERVICE_ROLE_KEY não está configurada no servidor para operações administrativas."
     ) as Error & { statusCode?: number };
     err.statusCode = 503;
     throw err;
@@ -71,6 +71,38 @@ function rateLimit(req: Request, res: Response, next: NextFunction) {
 export const createWikidataCatalogAuditRouter = () => {
   const router = express.Router();
   router.use(verifyFirebaseAdmin, rateLimit);
+
+  router.post("/lost-films/sync", async (req, res) => {
+    const rawQids = Array.isArray(req.body?.qids) ? req.body.qids : [];
+    const qids = [...new Set(rawQids.map((value: unknown) =>
+      typeof value === "string" ? value.trim().toUpperCase() : ""
+    ).filter((value: string) => /^Q[1-9]\d*$/.test(value)))];
+
+    if (!qids.length) return res.status(400).json({ error: "Informe QIDs válidos de produções lost film." });
+    if (qids.length > MAX_QIDS_PER_BATCH) {
+      return res.status(400).json({ error: "O lote pode conter no máximo " + MAX_QIDS_PER_BATCH + " QIDs." });
+    }
+
+    try {
+      const client = getSupabaseAdminClient();
+      const { data, error } = await client
+        .from("movies")
+        .update({ type: "lost film" })
+        .in("wikidataid", qids)
+        .select("id, wikidataid");
+      if (error) throw error;
+      return res.json({
+        updated: data?.length || 0,
+        wikidataids: data?.map((row) => row.wikidataid) || [],
+        type: "lost film",
+      });
+    } catch (error: any) {
+      console.error("[Wikidata catalog audit] lost film type sync failed:", error);
+      return res.status(error?.statusCode || 500).json({
+        error: error?.message || "Falha ao atualizar movies.type para lost film.",
+      });
+    }
+  });
 
   router.post("/batch", async (req, res) => {
     const rawQids = Array.isArray(req.body?.qids) ? req.body.qids : [];
