@@ -449,11 +449,28 @@ export const persistWikidataProduction = async (input: PersistWikidataProduction
             media: input.media || [],
         }),
     });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-        throw new Error(payload?.error || 'Falha ao gravar a importação e seu histórico.');
+    const responseText = await response.text();
+    let payload: any = {};
+    try {
+        payload = responseText ? JSON.parse(responseText) : {};
+    } catch {
+        payload = {};
     }
-    return String(payload.jobId || '');
+    if (!response.ok) {
+        const serverMessage = typeof payload?.error === 'string' ? payload.error : '';
+        const bodyHint = !serverMessage && responseText
+            ? responseText.replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 500)
+            : '';
+        const detail = serverMessage || bodyHint ||
+            (response.status === 404
+                ? 'A rota de importação não foi encontrada no servidor.'
+                : 'O servidor não retornou detalhes do erro.');
+        throw new Error(`Falha na importação Wikidata (HTTP ${response.status}): ${detail}`);
+    }
+    if (!payload?.jobId) {
+        throw new Error('O servidor respondeu sem confirmar o identificador do trabalho de importação. Verifique o histórico antes de tentar novamente.');
+    }
+    return String(payload.jobId);
 };
 
 export const getWikidataImportHistory = async (limit = 50) => {
