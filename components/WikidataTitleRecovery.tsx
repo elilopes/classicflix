@@ -82,7 +82,7 @@ export const WikidataTitleRecovery: React.FC<{ onRefresh?: () => void }> = ({ on
           )}
           {running && <button className="btn btn-outline-warning d-flex align-items-center gap-2" disabled={busy} onClick={() => void run("pause")}><Pause size={16}/> Pausar após lote</button>}
           {job?.status === "paused" && <button className="btn btn-outline-info d-flex align-items-center gap-2" disabled={busy} onClick={() => void run("resume")}><Play size={16}/> Retomar</button>}
-          <button className="btn btn-outline-light d-flex align-items-center gap-2" disabled={busy} onClick={() => void run("start")}><RefreshCw size={16}/> Reexaminar campos vazios</button>
+          <button className="btn btn-outline-light d-flex align-items-center gap-2" disabled={busy || running} onClick={() => void run("start")}><RefreshCw size={16}/> Reexaminar campos vazios</button>
         </div>
         {error && <div className="alert alert-danger py-2 small mt-3 mb-0">{error}</div>}
         {message && <div className="alert alert-info py-2 small mt-3 mb-0">{message}</div>}
