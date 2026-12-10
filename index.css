@@ -198,3 +198,26 @@
   opacity: 1;
 }
 
+
+
+/* Cine-Clube Chat: lateral panel on desktop and bottom panel on mobile. */
+.cine-club-chat-wrapper {
+  width: 300px;
+  min-width: 280px;
+  height: 100%;
+  flex: 0 0 300px;
+  min-height: 0;
+}
+
+.cine-club-chat-wrapper > div {
+  width: 100% !important;
+}
+
+@media (max-width: 991.98px) {
+  .cine-club-chat-wrapper {
+    width: 100%;
+    min-width: 0;
+    height: 260px;
+    flex: 0 0 260px;
+  }
+}
