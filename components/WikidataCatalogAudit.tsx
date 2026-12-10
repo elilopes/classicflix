@@ -101,7 +101,6 @@ const classificationLabel: Record<string, string> = {
   not_public_domain: "Não está classificada como domínio público",
   title_mismatch: "Título divergente de P1476",
   missing_title_property: "Sem propriedade P1476",
-  invalid_qid: "QID ausente ou inválido",
   api_error: "Erro na consulta",
 };
 
@@ -203,13 +202,11 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     collected.splice(0, collected.length, ...initialResults);
     setResults([...collected]);
     let checkedCount = invalidToInclude.length;
-    const auditTotal = localOnlyFilter ? invalidToInclude.length : candidates.length;
+    const auditTotal = localOnlyFilter ? invalidToInclude.length : candidatesToCheck.length + invalidToInclude.length;
     setProgress({ checked: checkedCount, total: auditTotal });
     try {
       if (localOnlyFilter) {
-        setStatusMessage(targetFilter === "missing_qid"
-          ? "Auditoria de QIDs ausentes concluída. Registros sem identificador foram identificados no catálogo."
-          : "Auditoria de QIDs inválidos concluída: formatos incorretos foram identificados localmente e QIDs com formato válido foram consultados no Wikidata para confirmar sua existência.");
+        setStatusMessage("Auditoria de QIDs ausentes concluída. Registros sem identificador foram identificados no catálogo.");
       }
       const token = candidatesToCheck.length ? await user.getIdToken() : "";
       let transientRetries = 0;
