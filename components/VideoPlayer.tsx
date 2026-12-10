@@ -214,7 +214,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const renderContent = () => (
     <div 
         ref={containerRef}
-        className="modal-content bg-black border-secondary shadow-lg overflow-hidden position-relative w-100 d-flex flex-row"
+        className="modal-content bg-black border-secondary shadow-lg overflow-hidden position-relative w-100 d-flex flex-column flex-lg-row"
         style={{ height: '85vh', minHeight: '500px' }}
         onMouseMove={() => { setShowControls(true); if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current); controlsTimeoutRef.current = setTimeout(() => isPlaying && setShowControls(false), 3000); }}
     >
@@ -308,7 +308,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
       {/* Chat do Cine-Clube - Somente para usuários registrados */}
       {isUserLoggedIn && (
-        <div className="d-none d-lg-block">
+        <div className="cine-club-chat-wrapper">
           <WatchPartyChat roomId={wikidataId || id} />
         </div>
       )}
