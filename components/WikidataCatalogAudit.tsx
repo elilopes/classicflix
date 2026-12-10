@@ -447,7 +447,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
           </select>
           <div className="form-text text-secondary">
             A auditoria específica apresenta somente os registros que correspondem à situação selecionada.
-            QID ausente e formato inválido são detectados no catálogo; QIDs válidos são consultados no Wikidata. Produções com P793 = Q1268687 são preservadas e recebem movies.type = lost film.
+            QID ausente e formato inválido são detectados no catálogo; QIDs válidos são consultados no Wikidata. Produções com P793 = Q1268687 são preservadas; movies.type só é atualizado ao executar o filtro específico Lost film.
           </div>
         </div>
         <div className="d-flex flex-wrap gap-2">
