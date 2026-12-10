@@ -268,6 +268,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
             if (!syncResponse.ok) throw new Error(syncPayload.error || "Falha ao atualizar o tipo lost film no Supabase.");
             setLostFilmUpdatedCount((count) => count + Number(syncPayload.updated || 0));
             setStatusMessage(Number(syncPayload.updated || 0) + " produção(ões) atualizada(s) com type = lost film no Supabase.");
+            if (Number(syncPayload.updated || 0) > 0) onRefresh?.();
           } catch (syncError: any) {
             setError("Foram encontrados registros lost film no Wikidata, mas não foi possível atualizar movies.type no Supabase: " + (syncError?.message || String(syncError)));
           }
