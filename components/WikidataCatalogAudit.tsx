@@ -52,7 +52,7 @@ function classifyEntity(qid: string, entity: any, catalogTitle: string): AuditRe
     return {
       wikidataid: qid, catalogTitle, entityExists: false, wikidataLabelEn: "", wikidataLabelPt: "",
       titleP1476: [], p31Qids: [], p6216Qids: [], p793Qids: [], lostFilm: false, visualProduction: false, publicDomain: false,
-      titleMatchesP1476: null, titleMatchesLabel: null, classification: "qid_not_found",
+      titleMatchesP1476: null, titleMatchesLabel: null, classification: "invalid_qid", error: "QID não encontrado no Wikidata.",
     };
   }
 
@@ -94,14 +94,13 @@ const classificationLabel: Record<string, string> = {
   valid_visual_public_domain: "Produção visual em domínio público",
   lost_film: "Lost film (P793 = Q1268687)",
   missing_qid: "QID ausente",
-  invalid_qid: "QID inválido (formato incorreto)",
+  invalid_qid: "QID inválido (formato incorreto ou inexistente no Wikidata)",
   not_visual_production: "Não é produção visual aceita",
   missing_instance: "Sem instância P31",
   missing_copyright_status: "Sem situação P6216",
   not_public_domain: "Não está classificada como domínio público",
   title_mismatch: "Título divergente de P1476",
   missing_title_property: "Sem propriedade P1476",
-  qid_not_found: "QID não encontrado",
   invalid_qid: "QID ausente ou inválido",
   api_error: "Erro na consulta",
 };
@@ -113,7 +112,6 @@ const matchesAuditFilter = (item: AuditResult, filter: string): boolean => {
   if (filter === "missing_qid") return item.classification === "missing_qid";
   if (filter === "invalid_qid") return item.classification === "invalid_qid";
   if (filter === "lost_film") return item.lostFilm;
-  if (filter === "qid_not_found") return item.classification === "qid_not_found";
   if (filter === "api_error") return item.classification === "api_error";
   if (filter === "missing_instance") return item.entityExists && item.p31Qids.length === 0;
   if (filter === "not_visual_production") return item.entityExists && item.p31Qids.length > 0 && !item.visualProduction;
@@ -167,7 +165,8 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     invalidType: results.filter((item) => ["not_visual_production", "missing_instance"].includes(item.classification)).length,
     nonPublic: results.filter((item) => ["not_public_domain", "missing_copyright_status"].includes(item.classification)).length,
     titleIssues: results.filter((item) => item.entityExists && (item.titleMatchesP1476 !== true || item.titleMatchesLabel === false)).length,
-    missing: results.filter((item) => item.classification === "qid_not_found").length,
+    missing: results.filter((item) => item.error === "QID não encontrado no Wikidata.").length,
+    invalidFormat: results.filter((item) => item.error === "Formato de QID inválido.").length,
     invalidQid: results.filter((item) => item.classification === "invalid_qid").length,
     errors: results.filter((item) => item.classification === "api_error").length,
   }), [results]);
@@ -190,7 +189,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     cancelRef.current = false;
     const invalidCandidates = candidates.filter((item) => item.qidStatus !== "valid");
     const validCandidates = candidates.filter((item) => item.qidStatus === "valid");
-    const localOnlyFilter = ["missing_qid", "invalid_qid"].includes(targetFilter);
+    const localOnlyFilter = targetFilter === "missing_qid";
     const candidatesToCheck = localOnlyFilter ? [] : validCandidates;
     const invalidToInclude = invalidCandidates.filter((item) => targetFilter === "all" || item.qidStatus === targetFilter);
     const collected: AuditResult[] = invalidToInclude.map((item) => ({
@@ -198,6 +197,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
       wikidataLabelEn: "", wikidataLabelPt: "", titleP1476: [], p31Qids: [], p6216Qids: [], p793Qids: [], lostFilm: false,
       visualProduction: false, publicDomain: false, titleMatchesP1476: null, titleMatchesLabel: null,
       classification: item.qidStatus,
+      error: item.qidStatus === "invalid_qid" ? "Formato de QID inválido." : undefined,
     }));
     const initialResults = collected.filter((item) => matchesAuditFilter(item, targetFilter));
     collected.splice(0, collected.length, ...initialResults);
@@ -209,7 +209,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
       if (localOnlyFilter) {
         setStatusMessage(targetFilter === "missing_qid"
           ? "Auditoria de QIDs ausentes concluída. Registros sem identificador foram identificados no catálogo."
-          : "Auditoria de formato de QID concluída. QIDs malformados foram identificados; a existência de QIDs válidos é verificada no Wikidata.");
+          : "Auditoria de QIDs inválidos concluída: formatos incorretos foram identificados localmente e QIDs com formato válido foram consultados no Wikidata para confirmar sua existência.");
       }
       const token = candidatesToCheck.length ? await user.getIdToken() : "";
       let transientRetries = 0;
@@ -470,8 +470,8 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
               <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-warning">{summary.nonPublic}</strong><div className="small text-secondary">Direitos não PD</div></div></div>
               <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-info">{summary.titleIssues}</strong><div className="small text-secondary">Problemas de título</div></div></div>
               <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-danger">{results.filter((item) => item.classification === "missing_qid").length}</strong><div className="small text-secondary">QID ausente</div></div></div>
-              <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-danger">{summary.invalidQid}</strong><div className="small text-secondary">QID inválido</div></div></div>
-              <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-warning">{summary.missing}</strong><div className="small text-secondary">QID não encontrado</div></div></div>
+              <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-danger">{summary.invalidFormat}</strong><div className="small text-secondary">Formato inválido</div></div></div>
+              <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-warning">{summary.missing}</strong><div className="small text-secondary">Não existe no Wikidata</div></div></div>
               <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-info">{results.filter((item) => item.lostFilm).length}</strong><div className="small text-secondary">Lost film encontrado</div></div></div>
               <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-success">{lostFilmUpdatedCount}</strong><div className="small text-secondary">Tipo atualizado no Supabase</div></div></div>
               <div className="col-6 col-md"><div className="border border-secondary rounded p-2"><strong className="text-secondary">{summary.errors}</strong><div className="small text-secondary">Erros</div></div></div>
