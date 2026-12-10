@@ -24,6 +24,7 @@ import { createGeminiRouter } from "./server/geminiRoutes.ts";
 import { createTranslateRouter } from "./server/translateRoutes.ts";
 import { createWikidataDescriptionRouter } from "./server/wikidataDescriptionRoutes.ts";
 import { createWikidataCatalogAuditRouter } from "./server/wikidataCatalogAuditRoutes.ts";
+import { createWikidataTitleRecoveryRouter } from "./server/wikidataTitleRecoveryRoutes.ts";
 import { createSocialMediaRouter } from "./server/socialMediaRoutes.ts";
 
 import { GoogleAuth } from "google-auth-library";
@@ -250,6 +251,7 @@ async function startServer() {
   app.use("/api/translate", createTranslateRouter());
   app.use("/api/admin/wikidata-descriptions", createWikidataDescriptionRouter());
   app.use("/api/admin/wikidata-catalog-audit", createWikidataCatalogAuditRouter());
+  app.use("/api/admin/wikidata-title-recovery", createWikidataTitleRecoveryRouter());
   app.use("/api/social-media", createSocialMediaRouter());
 
   // Native FFmpeg conversion endpoint used by the ClassicFlix Convert page.
