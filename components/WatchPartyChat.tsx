@@ -8,6 +8,7 @@ import {
   doc,
   limit,
   onSnapshot,
+  onAuthStateChanged,
   orderBy,
   query,
   serverTimestamp,
@@ -57,7 +58,7 @@ export const WatchPartyChat: React.FC<WatchPartyChatProps> = ({ roomId }) => {
   // A presença é vinculada à sessão da aba, mas a contagem é por usuário.
   // Assim, várias abas do mesmo usuário não inflacionam o total.
   useEffect(() => {
-    const unsubscribeAuth = auth.onAuthStateChanged((firebaseUser) => setUser(firebaseUser));
+    const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => setUser(firebaseUser));
     return () => unsubscribeAuth();
   }, []);
 
