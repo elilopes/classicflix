@@ -257,12 +257,13 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         }
         checkedCount += batch.length;
         setResults([...collected]);
-        if (lostFilmQids.length) {
+        // A atualização do Supabase é exclusiva da auditoria específica Lost film.
+        if (targetFilter === "lost_film" && lostFilmQids.length) {
           try {
             const syncResponse = await fetch("/api/admin/wikidata-catalog-audit/lost-films/sync", {
               method: "POST",
               headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-              body: JSON.stringify({ qids: lostFilmQids }),
+              body: JSON.stringify({ qids: lostFilmQids, auditFilter: targetFilter }),
             });
             const syncPayload = await syncResponse.json().catch(() => ({}));
             if (!syncResponse.ok) throw new Error(syncPayload.error || "Falha ao atualizar o tipo lost film no Supabase.");
@@ -645,7 +646,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         </>
       )}
       <div className="small text-secondary">
-        <AlertTriangle size={13} className="me-1" /> A classificação de domínio público exige P6216 = Q19652. Exceção de catálogo: produções com P793 = Q1268687 (lost film) são preservadas e têm movies.type atualizado para lost film, sem presumir que sejam de domínio público.
+        <AlertTriangle size={13} className="me-1" /> A classificação de domínio público exige P6216 = Q19652. Lost films (P793 = Q1268687) são preservados; o campo movies.type só é atualizado para lost film quando a auditoria específica “Lost film” é executada.
       </div>
     </div>
   );
