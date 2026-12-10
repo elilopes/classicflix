@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Download, Loader2, Pause, Play, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, Download, Loader2, Pause, Play, ShieldCheck, Square, Trash2 } from "lucide-react";
 import { auth } from "../firebase";
 import { deleteSupabaseMovies } from "../services/supabaseClient";
 import type { Movie } from "../types";
@@ -144,6 +144,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
   const PAGE_SIZE = 100;
   const pauseRef = useRef(false);
   const cancelRef = useRef(false);
+  const activeRequestRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => { cancelRef.current = true; }, []);
 
@@ -216,11 +217,19 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         }
         if (cancelRef.current) break;
         const batch = candidatesToCheck.slice(offset, offset + 50);
-        const response = await fetch("/api/admin/wikidata-catalog-audit/batch", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ qids: batch.map((item) => item.qid) }),
-        });
+        const batchController = new AbortController();
+        activeRequestRef.current = batchController;
+        let response: Response;
+        try {
+          response = await fetch("/api/admin/wikidata-catalog-audit/batch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ qids: batch.map((item) => item.qid) }),
+            signal: batchController.signal,
+          });
+        } finally {
+          if (activeRequestRef.current === batchController) activeRequestRef.current = null;
+        }
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) {
           if (response.status === 429 || payload.transient) {
@@ -228,7 +237,10 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
             if (transientRetries > 8) throw new Error("O Wikidata continuou limitando este lote após várias tentativas. Execute novamente para continuar a auditoria.");
             const exponential = Math.min(60, 2 ** transientRetries * 2);
             const retrySeconds = Math.max(exponential, Number(payload.retryAfter) || 0, 5);
-            await new Promise((resolve) => window.setTimeout(resolve, retrySeconds * 1000));
+            for (let waited = 0; waited < retrySeconds * 1000 && !cancelRef.current; waited += 250) {
+              await new Promise((resolve) => window.setTimeout(resolve, Math.min(250, retrySeconds * 1000 - waited)));
+            }
+            if (cancelRef.current) break;
             offset -= 50;
             continue;
           }
@@ -258,31 +270,49 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         checkedCount += batch.length;
         setResults([...collected]);
         // A atualização do Supabase é exclusiva da auditoria específica Lost film.
-        if (targetFilter === "lost_film" && lostFilmQids.length) {
+        if (!cancelRef.current && targetFilter === "lost_film" && lostFilmQids.length) {
           try {
+            const syncController = new AbortController();
+            activeRequestRef.current = syncController;
             const syncResponse = await fetch("/api/admin/wikidata-catalog-audit/lost-films/sync", {
               method: "POST",
               headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
               body: JSON.stringify({ qids: lostFilmQids, auditFilter: targetFilter }),
+              signal: syncController.signal,
             });
+            if (activeRequestRef.current === syncController) activeRequestRef.current = null;
             const syncPayload = await syncResponse.json().catch(() => ({}));
             if (!syncResponse.ok) throw new Error(syncPayload.error || "Falha ao atualizar o tipo lost film no Supabase.");
             setLostFilmUpdatedCount((count) => count + Number(syncPayload.updated || 0));
             setStatusMessage(Number(syncPayload.updated || 0) + " produção(ões) atualizada(s) com type = lost film no Supabase.");
             if (Number(syncPayload.updated || 0) > 0) onRefresh?.();
           } catch (syncError: any) {
-            setError("Foram encontrados registros lost film no Wikidata, mas não foi possível atualizar movies.type no Supabase: " + (syncError?.message || String(syncError)));
+            if (!cancelRef.current) {
+              setError("Foram encontrados registros lost film no Wikidata, mas não foi possível atualizar movies.type no Supabase: " + (syncError?.message || String(syncError)));
+            }
+          } finally {
+            activeRequestRef.current = null;
           }
         }
         setProgress({ checked: checkedCount, total: auditTotal });
-        await new Promise((resolve) => window.setTimeout(resolve, 1100));
+        for (let waited = 0; waited < 1100 && !cancelRef.current; waited += 100) {
+          await new Promise((resolve) => window.setTimeout(resolve, 100));
+        }
+        if (cancelRef.current) break;
       }
-      if (!cancelRef.current && collected.length === 0) {
+      if (cancelRef.current) {
+        setStatusMessage("Auditoria cancelada. Os resultados dos lotes já concluídos foram preservados.");
+      } else if (collected.length === 0) {
         setStatusMessage("Auditoria específica concluída: nenhum registro corresponde à situação selecionada.");
       }
     } catch (caught: any) {
-      setError(caught?.message || String(caught));
+      if (cancelRef.current || caught?.name === "AbortError") {
+        setStatusMessage("Auditoria cancelada. Os resultados dos lotes já concluídos foram preservados.");
+      } else {
+        setError(caught?.message || String(caught));
+      }
     } finally {
+      activeRequestRef.current = null;
       setIsRunning(false);
       setIsPaused(false);
       pauseRef.current = false;
@@ -434,11 +464,22 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
             <ShieldCheck size={16} /> Auditar situação selecionada
           </button>
           {isRunning && (
-            <button className="btn btn-outline-warning d-flex align-items-center gap-2" onClick={() => {
-              pauseRef.current = !pauseRef.current; setIsPaused(pauseRef.current);
-            }}>
-              <Pause size={16} /> {isPaused ? "Continuar" : "Pausar"}
-            </button>
+            <>
+              <button className="btn btn-outline-warning d-flex align-items-center gap-2" onClick={() => {
+                pauseRef.current = !pauseRef.current; setIsPaused(pauseRef.current);
+              }}>
+                <Pause size={16} /> {isPaused ? "Continuar" : "Pausar"}
+              </button>
+              <button className="btn btn-outline-danger d-flex align-items-center gap-2" onClick={() => {
+                cancelRef.current = true;
+                pauseRef.current = false;
+                setIsPaused(false);
+                activeRequestRef.current?.abort();
+                setStatusMessage("Cancelando auditoria e preservando os resultados já coletados…");
+              }}>
+                <Square size={15} /> Cancelar auditoria
+              </button>
+            </>
           )}
           {results.length > 0 && (
             <button className="btn btn-outline-light d-flex align-items-center gap-2" onClick={exportCsv}>
