@@ -9,7 +9,6 @@ import {
   limit,
   onSnapshot,
   onAuthStateChanged,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -54,6 +53,7 @@ export const WatchPartyChat: React.FC<WatchPartyChatProps> = ({ roomId }) => {
   const [user, setUser] = useState(auth.currentUser);
   const [sendError, setSendError] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const presenceSnapshotRef = useRef<Presence[]>([]);
 
   // A presença é vinculada à sessão da aba, mas a contagem é por usuário.
   // Assim, várias abas do mesmo usuário não inflacionam o total.
@@ -92,27 +92,23 @@ export const WatchPartyChat: React.FC<WatchPartyChatProps> = ({ roomId }) => {
 
     void heartbeat();
     const heartbeatTimer = window.setInterval(heartbeat, HEARTBEAT_MS);
+    const refreshViewerCount = () => {
+      const cutoff = Date.now() - PRESENCE_TTL_MS;
+      const activeUserIds = new Set(
+        presenceSnapshotRef.current
+          .filter((presence) => presence.userId && presence.lastSeen instanceof Timestamp && presence.lastSeen.toMillis() >= cutoff)
+          .map((presence) => presence.userId)
+      );
+      setViewerCount(activeUserIds.size);
+    };
+    const expiryTimer = window.setInterval(refreshViewerCount, 15_000);
 
     const unsubscribePresence = onSnapshot(
       presenceQuery,
       (snapshot) => {
         if (!active) return;
-        const cutoff = Date.now() - PRESENCE_TTL_MS;
-        const activeUserIds = new Set<string>();
-
-        snapshot.docs.forEach((presenceDoc) => {
-          const presence = presenceDoc.data() as Presence;
-          const lastSeen = presence.lastSeen;
-          if (
-            presence.userId &&
-            lastSeen instanceof Timestamp &&
-            lastSeen.toMillis() >= cutoff
-          ) {
-            activeUserIds.add(presence.userId);
-          }
-        });
-
-        setViewerCount(activeUserIds.size);
+        presenceSnapshotRef.current = snapshot.docs.map((presenceDoc) => presenceDoc.data() as Presence);
+        refreshViewerCount();
       },
       (error) => console.error('Erro ao acompanhar espectadores:', error)
     );
@@ -127,6 +123,7 @@ export const WatchPartyChat: React.FC<WatchPartyChatProps> = ({ roomId }) => {
     return () => {
       active = false;
       window.clearInterval(heartbeatTimer);
+      window.clearInterval(expiryTimer);
       window.removeEventListener('pagehide', handlePageExit);
       unsubscribePresence();
       void deleteDoc(presenceRef).catch(() => undefined);
@@ -144,7 +141,6 @@ export const WatchPartyChat: React.FC<WatchPartyChatProps> = ({ roomId }) => {
     const messagesQuery = query(
       collection(db, 'watch_party_messages'),
       where('movieId', '==', roomId),
-      orderBy('createdAt', 'desc'),
       limit(100)
     );
 
@@ -153,7 +149,7 @@ export const WatchPartyChat: React.FC<WatchPartyChatProps> = ({ roomId }) => {
       (snapshot) => {
         const nextMessages = snapshot.docs
           .map((messageDoc) => ({ id: messageDoc.id, ...messageDoc.data() } as Message))
-          .reverse();
+          .sort((a, b) => (a.createdAt?.toMillis() || 0) - (b.createdAt?.toMillis() || 0));
         setMessages(nextMessages);
       },
       (error) => console.error('Erro ao carregar o Cine-Clube Chat:', error)
