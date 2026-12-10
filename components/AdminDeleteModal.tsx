@@ -28,6 +28,7 @@ import { APP_TRANSLATIONS } from '../constants';
 import { deleteSupabaseMovies, getWikidataImportHistory } from '../services/supabaseClient';
 import { WikidataImportReview } from './WikidataImportReview';
 import { WikidataCatalogAudit } from './WikidataCatalogAudit';
+import { WikidataTitleRecovery } from './WikidataTitleRecovery';
 import { translateWikidataMetadata } from '../services/translateService';
 import { auth } from '../firebase';
 import {
@@ -61,7 +62,7 @@ interface AdminDeleteModalProps {
   language?: AppLanguage;
 }
 
-type AdminTab = 'delete' | 'tv_copyright' | 'pd_search' | 'wikidata_descriptions' | 'wikidata_audit';
+type AdminTab = 'delete' | 'tv_copyright' | 'pd_search' | 'wikidata_descriptions' | 'wikidata_audit' | 'wikidata_titles';
 type CatalogCheckScope = 'series_only' | 'all_qids';
 type CatalogCheckFilter = 'all' | 'pd_series' | 'non_pd_series' | 'with_video';
 
@@ -792,6 +793,13 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
                 >
                   <ShieldCheck size={16} />
                   <span>Auditoria Wikidata</span>
+                </button>
+              </li>
+              <li className="nav-item">
+                <button type="button"
+                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-2 ${activeTab === 'wikidata_titles' ? 'bg-primary text-white fw-bold' : 'bg-dark text-white-50'}`}
+                  onClick={() => setActiveTab('wikidata_titles')}>
+                  <Languages size={16} /><span>Recuperar títulos</span>
                 </button>
               </li>
             </ul>
@@ -1868,6 +1876,7 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
               </div>
             )}
             {activeTab === 'wikidata_audit' && <WikidataCatalogAudit movies={movies} onRefresh={onRefresh} />}
+            {activeTab === 'wikidata_titles' && <WikidataTitleRecovery onRefresh={onRefresh} />}
           </div>
 
           <div className="modal-footer border-danger d-flex justify-content-between align-items-center bg-black">
