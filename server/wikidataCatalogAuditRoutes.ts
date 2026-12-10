@@ -158,5 +158,45 @@ export const createWikidataCatalogAuditRouter = () => {
     }
   });
 
+  router.post("/movies/batch-delete", async (req, res) => {
+    const rawQids = Array.isArray(req.body?.qids) ? req.body.qids : [];
+    const qids = [...new Set(rawQids.map((value: unknown) =>
+      typeof value === "string" ? value.trim().toUpperCase() : ""
+    ).filter((value: string) => /^Q[1-9]\d*$/.test(value)))];
+
+    if (!qids.length) return res.status(400).json({ error: "Informe ao menos um QID válido para exclusão em lote." });
+    if (qids.length > 200) {
+      return res.status(400).json({ error: "O lote de exclusão pode conter no máximo 200 QIDs." });
+    }
+
+    let client: SupabaseClient;
+    try {
+      client = getSupabaseAdminClient();
+    } catch (err: any) {
+      return res.status(err?.statusCode || 503).json({
+        error: err?.message || "Servidor sem acesso administrativo ao Supabase.",
+      });
+    }
+
+    try {
+      const { data, error } = await client
+        .from("movies")
+        .delete()
+        .in("wikidataid", qids)
+        .select("id, wikidataid");
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      return res.json({ deleted: data?.length || 0, qids: data?.map((d) => d.wikidataid) || [] });
+    } catch (error: any) {
+      console.error("[Wikidata catalog audit] batch delete failed:", error);
+      return res.status(500).json({
+        error: error?.message || "Falha ao excluir produções em lote.",
+      });
+    }
+  });
+
   return router;
 };

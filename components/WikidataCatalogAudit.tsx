@@ -113,6 +113,8 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
   const [statusMessage, setStatusMessage] = useState("");
   const [confirmDeleteQid, setConfirmDeleteQid] = useState<string | null>(null);
   const [deletingQid, setDeletingQid] = useState<string | null>(null);
+  const [selectedQids, setSelectedQids] = useState<Set<string>>(new Set());
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [filter, setFilter] = useState("all");
   const [page, setPage] = useState(0);
   const PAGE_SIZE = 100;
@@ -278,6 +280,44 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     }
   };
 
+  const handleBatchDelete = async (qids: string[]) => {
+    const user = auth.currentUser;
+    if (!user) {
+      setError("Entre com a conta Google autorizada para excluir registros do catálogo.");
+      return;
+    }
+
+    setDeletingQid("batch");
+    setError("");
+    setStatusMessage("");
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch("/api/admin/wikidata-catalog-audit/movies/batch-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ qids }),
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        if (response.status === 503) {
+          await deleteSupabaseMovies(qids);
+        } else {
+          throw new Error(payload?.error || "Falha ao excluir os registros selecionados.");
+        }
+      }
+
+      setResults((prev) => prev.filter((item) => !qids.includes(item.wikidataid)));
+      setSelectedQids(new Set());
+      setConfirmBatchDelete(false);
+      setStatusMessage(`${qids.length} registro(s) excluído(s) do catálogo com sucesso.`);
+      onRefresh?.();
+    } catch (err: any) {
+      setError(err?.message || "Erro ao excluir registros em lote.");
+    } finally {
+      setDeletingQid(null);
+    }
+  };
+
   const filteredResults = filter === "all" ? results : results.filter((item) => item.classification === filter);
   const pageCount = Math.max(1, Math.ceil(filteredResults.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount - 1);
@@ -340,7 +380,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
 
           {results.length > 0 && (
             <div className="card bg-black border-secondary p-3">
-              <div className="d-flex flex-wrap justify-content-between gap-2 mb-2">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                 <strong className="text-white">Resultados individuais ({filteredResults.length.toLocaleString("pt-BR")})</strong>
                 <select className="form-select form-select-sm bg-dark border-secondary text-white" style={{ maxWidth: 290 }}
                   value={filter} onChange={(event) => { setFilter(event.target.value); setPage(0); }}>
@@ -348,18 +388,104 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
                   {Object.entries(classificationLabel).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </select>
               </div>
+
+              {selectedQids.size > 0 && (
+                <div className="d-flex flex-wrap align-items-center justify-content-between bg-dark border border-secondary rounded p-2 mb-3 gap-2">
+                  <span className="small text-white fw-bold">
+                    {selectedQids.size} registro(s) selecionado(s)
+                  </span>
+                  <div className="d-flex align-items-center gap-2">
+                    {confirmBatchDelete ? (
+                      <div className="d-flex align-items-center gap-1">
+                        <span className="small text-warning me-1">Confirmar exclusão de {selectedQids.size} registros?</span>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger py-0 px-2"
+                          disabled={deletingQid === "batch"}
+                          onClick={() => void handleBatchDelete(Array.from(selectedQids))}
+                        >
+                          {deletingQid === "batch" ? <Loader2 size={12} className="animate-spin" /> : "Sim, apagar"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-secondary py-0 px-2"
+                          disabled={deletingQid === "batch"}
+                          onClick={() => setConfirmBatchDelete(false)}
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-secondary"
+                          onClick={() => setSelectedQids(new Set())}
+                        >
+                          Limpar seleção
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger d-flex align-items-center gap-1"
+                          disabled={Boolean(deletingQid)}
+                          onClick={() => setConfirmBatchDelete(true)}
+                        >
+                          <Trash2 size={14} />
+                          <span>Apagar selecionados</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="table-responsive" style={{ maxHeight: 520 }}>
                 <table className="table table-dark table-sm table-hover align-middle">
                   <thead style={{ position: "sticky", top: 0 }}>
-                    <tr><th>QID / título do catálogo</th><th>Label Wikidata</th><th>P1476</th><th>P31</th><th>P6216</th><th>Resultado</th><th className="text-end">Ações</th></tr>
+                    <tr>
+                      <th style={{ width: 40 }}>
+                        <input
+                          type="checkbox"
+                          className="form-check-input bg-dark border-secondary"
+                          checked={filteredResults.length > 0 && filteredResults.every((item) => selectedQids.has(item.wikidataid))}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              const next = new Set(selectedQids);
+                              filteredResults.forEach((item) => next.add(item.wikidataid));
+                              setSelectedQids(next);
+                            } else {
+                              const next = new Set(selectedQids);
+                              filteredResults.forEach((item) => next.delete(item.wikidataid));
+                              setSelectedQids(next);
+                            }
+                          }}
+                          title="Selecionar todos os filtrados"
+                        />
+                      </th>
+                      <th>QID / título do catálogo</th><th>Label Wikidata</th><th>P1476</th><th>P31</th><th>P6216</th><th>Resultado</th><th className="text-end">Ações</th>
+                    </tr>
                   </thead>
                   <tbody>
                     {visibleResults.map((item) => {
                       const canDelete = DELETABLE_CLASSIFICATIONS.has(item.classification);
                       const isConfirming = confirmDeleteQid === item.wikidataid;
                       const isDeletingRow = deletingQid === item.wikidataid;
+                      const isSelected = selectedQids.has(item.wikidataid);
                       return (
                         <tr key={item.wikidataid}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              className="form-check-input bg-dark border-secondary"
+                              checked={isSelected}
+                              onChange={(e) => {
+                                const next = new Set(selectedQids);
+                                if (e.target.checked) next.add(item.wikidataid);
+                                else next.delete(item.wikidataid);
+                                setSelectedQids(next);
+                              }}
+                            />
+                          </td>
                           <td className="small"><a className="text-info" href={`https://www.wikidata.org/wiki/${item.wikidataid}`} target="_blank" rel="noreferrer">{item.wikidataid}</a><div>{item.catalogTitle || "—"}</div></td>
                           <td className="small">{item.wikidataLabelEn || item.wikidataLabelPt || "—"}<div className="text-secondary">{item.titleMatchesLabel === null ? "Label ausente" : item.titleMatchesLabel ? "Label confere" : "Label diverge"}</div></td>
                           <td className="small">{item.titleP1476.join(" / ") || "—"}<div className="text-secondary">{item.titleMatchesP1476 === null ? "P1476 ausente" : item.titleMatchesP1476 ? "Título confere" : "Título diverge"}</div></td>
