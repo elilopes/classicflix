@@ -8,6 +8,7 @@ import {
   doc,
   limit,
   onSnapshot,
+  orderBy,
   onAuthStateChanged,
   query,
   serverTimestamp,
@@ -68,6 +69,8 @@ export const WatchPartyChat: React.FC<WatchPartyChatProps> = ({ roomId }) => {
       return;
     }
 
+    presenceSnapshotRef.current = [];
+    setViewerCount(0);
     const sessionId = createSessionId();
     const presenceRef = doc(db, 'watch_presence', sessionId);
     const presenceQuery = query(
@@ -141,6 +144,7 @@ export const WatchPartyChat: React.FC<WatchPartyChatProps> = ({ roomId }) => {
     const messagesQuery = query(
       collection(db, 'watch_party_messages'),
       where('movieId', '==', roomId),
+      orderBy('createdAt', 'desc'),
       limit(100)
     );
 
@@ -149,7 +153,7 @@ export const WatchPartyChat: React.FC<WatchPartyChatProps> = ({ roomId }) => {
       (snapshot) => {
         const nextMessages = snapshot.docs
           .map((messageDoc) => ({ id: messageDoc.id, ...messageDoc.data() } as Message))
-          .sort((a, b) => (a.createdAt?.toMillis() || 0) - (b.createdAt?.toMillis() || 0));
+          .reverse();
         setMessages(nextMessages);
       },
       (error) => console.error('Erro ao carregar o Cine-Clube Chat:', error)
