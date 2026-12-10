@@ -166,8 +166,7 @@ export const WatchPartyChat: React.FC<WatchPartyChatProps> = ({ roomId }) => {
 
     setSendError('');
     try {
-      await addDoc(collection(db, 'watch_party_messages'), {
-        movieId: roomId,
+      await addDoc(collection(db, 'watch_rooms', roomId, 'messages'), {
         userId: user.uid,
         userName: user.displayName || user.email?.split('@')[0] || 'Espectador',
         message,
