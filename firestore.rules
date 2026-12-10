@@ -7,15 +7,15 @@ service cloud.firestore {
     function isAuthenticated() {
       return request.auth != null;
     }
-    
+
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
-    
+
     function isDocOwner() {
       return isAuthenticated() && request.auth.uid == resource.data.userId;
     }
-    
+
     function isValidReview(data) {
       return data.movieId is string &&
              data.userId is string &&
@@ -27,7 +27,7 @@ service cloud.firestore {
              data.rating >= 1 &&
              data.rating <= 10;
     }
-    
+
     function isValidReply(data) {
       return data.userId is string &&
              data.userName is string &&
@@ -66,9 +66,50 @@ service cloud.firestore {
     }
 
     // ===============================================================
+    // Cine-Clube: presença temporária e mensagens em tempo real
+    // ===============================================================
+    match /watch_presence/{sessionId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        request.resource.data.keys().hasOnly(['movieId', 'userId', 'userName', 'sessionId', 'lastSeen']) &&
+        request.resource.data.movieId is string &&
+        request.resource.data.movieId.size() > 0 &&
+        request.resource.data.movieId.size() <= 128 &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.userName is string &&
+        request.resource.data.userName.size() <= 80 &&
+        request.resource.data.sessionId == sessionId &&
+        request.resource.data.lastSeen == request.time;
+      allow update: if isAuthenticated() &&
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.movieId == resource.data.movieId &&
+        request.resource.data.sessionId == resource.data.sessionId &&
+        request.resource.data.keys().hasOnly(['movieId', 'userId', 'userName', 'sessionId', 'lastSeen']) &&
+        request.resource.data.lastSeen == request.time;
+      allow delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+    }
+
+    match /watch_party_messages/{messageId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        request.resource.data.keys().hasOnly(['movieId', 'userId', 'userName', 'message', 'createdAt']) &&
+        request.resource.data.movieId is string &&
+        request.resource.data.movieId.size() > 0 &&
+        request.resource.data.movieId.size() <= 128 &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.userName is string &&
+        request.resource.data.userName.size() <= 80 &&
+        request.resource.data.message is string &&
+        request.resource.data.message.size() > 0 &&
+        request.resource.data.message.size() <= 1000 &&
+        request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ===============================================================
     // Rules
     // ===============================================================
-    
     match /{document=**} {
       allow read, write: if false;
     }
@@ -94,22 +135,22 @@ service cloud.firestore {
 
     match /quiz_scores/{scoreId} {
       allow read: if true;
-      allow create: if isAuthenticated() && 
+      allow create: if isAuthenticated() &&
                       request.resource.data.userId == request.auth.uid &&
                       isValidQuizScore(request.resource.data);
       allow update, delete: if false;
     }
 
     match /reviews/{reviewId} {
-      allow read: if true; // Publicly readable
-      allow create: if isAuthenticated() && 
-                      request.resource.data.userId == request.auth.uid &&
-                      isValidReview(request.resource.data);
+      allow read: if true;
+      allow create: if isAuthenticated() &&
+                        request.resource.data.userId == request.auth.uid &&
+                        isValidReview(request.resource.data);
       allow update, delete: if isDocOwner();
-      
+
       match /replies/{replyId} {
-        allow read: if true; // Publicly readable
-        allow create: if isAuthenticated() && 
+        allow read: if true;
+        allow create: if isAuthenticated() &&
                         request.resource.data.userId == request.auth.uid &&
                         isValidReply(request.resource.data);
         allow update, delete: if isDocOwner();
