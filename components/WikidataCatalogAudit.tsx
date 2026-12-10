@@ -94,7 +94,7 @@ const classificationLabel: Record<string, string> = {
   valid_visual_public_domain: "Produção visual em domínio público",
   lost_film: "Lost film (P793 = Q1268687)",
   missing_qid: "QID ausente",
-  invalid_qid: "QID inválido (formato incorreto ou inexistente no Wikidata)",
+  invalid_qid: "QID inválido (formato incorreto ou não encontrado)",
   not_visual_production: "Não é produção visual aceita",
   missing_instance: "Sem instância P31",
   missing_copyright_status: "Sem situação P6216",
@@ -409,9 +409,6 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
             disabled={isRunning}
           >
             <option value="all">Auditoria completa (todas as verificações)</option>
-            <option value="missing_qid">QID ausente (sem wikidataid)</option>
-            <option value="invalid_qid">QID inválido (formato incorreto)</option>
-            <option value="lost_film">Lost film (P793 = Q1268687)</option>
             {Object.entries(classificationLabel).map(([key, label]) => (
               <option key={key} value={key}>{label}</option>
             ))}
@@ -589,7 +586,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
                           <td className="small">{item.p31Qids.join(", ") || "—"}<div className="text-secondary">{item.visualProduction ? "Audiovisual" : "Não reconhecida"}</div></td>
                           <td className="small">{item.p6216Qids.join(", ") || "—"}<div className="text-secondary">{item.publicDomain ? "Domínio público" : "Não confirmado"}</div></td>
                           <td className="small">{item.p793Qids.join(", ") || "—"}<div className="text-secondary">{item.lostFilm ? "Lost film" : "Sem lost film"}</div></td>
-                          <td className="small">{classificationLabel[item.classification] || item.classification}</td>
+                          <td className="small">{classificationLabel[item.classification] || item.classification}{item.error && <div className="text-warning">{item.error}</div>}</td>
                           <td className="small text-end text-nowrap">
                             {canDelete ? (
                               isConfirming ? (
