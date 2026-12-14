@@ -1,10 +1,8 @@
 import crypto from "crypto";
-import fs from "fs";
-import path from "path";
 import express, { type Request, type Response, type NextFunction } from "express";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { getAdminActor, verifyClassicFlixAdmin } from "./adminAuth.ts";
 
-const ADMIN_EMAIL = "liclopes@gmail.com";
 const DEFAULT_SUPABASE_URL = "https://rqtlqqmdldpsrtuviedy.supabase.co";
 const ALLOWED_FIELDS = new Set([
   "title",
@@ -31,22 +29,6 @@ const ALLOWED_MEDIA_SOURCES = new Set(["wikidata", "commons", "archive", "tmdb",
 
 const requestWindows = new Map<string, { startedAt: number; count: number }>();
 
-const getFirebaseWebApiKey = (): string => {
-  if (process.env.FIREBASE_WEB_API_KEY) {
-    return process.env.FIREBASE_WEB_API_KEY;
-  }
-  try {
-    const configPath = path.resolve(process.cwd(), "firebase-applet-config.json");
-    const raw = fs.readFileSync(configPath, "utf-8");
-    const parsed = JSON.parse(raw);
-    if (typeof parsed?.apiKey === "string" && parsed.apiKey.trim()) {
-      return parsed.apiKey.trim();
-    }
-  } catch {
-    // Fallback handled below
-  }
-  return "";
-};
 
 const getAdminClient = (): SupabaseClient => {
   const url = process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL;
@@ -63,47 +45,6 @@ const getAdminClient = (): SupabaseClient => {
   });
 };
 
-async function verifyFirebaseAdmin(req: Request, res: Response, next: NextFunction) {
-  const authorization = req.headers.authorization || "";
-  const tokenMatch = authorization.match(/^Bearer\s+(.+)$/i);
-  if (!tokenMatch) {
-    return res.status(401).json({ error: "Autenticação Firebase necessária." });
-  }
-
-  const apiKey = getFirebaseWebApiKey();
-  if (!apiKey) {
-    return res.status(503).json({ error: "Chave Web do Firebase não encontrada no servidor." });
-  }
-
-  try {
-    const lookupResponse = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken: tokenMatch[1] }),
-        signal: AbortSignal.timeout(10000),
-      }
-    );
-    const lookup = (await lookupResponse.json().catch(() => ({}))) as any;
-    const firebaseUser = lookup?.users?.[0];
-
-    if (!lookupResponse.ok || !firebaseUser) {
-      return res.status(401).json({ error: "Token Firebase inválido ou expirado." });
-    }
-    if (
-      firebaseUser.disabled === true ||
-      firebaseUser.emailVerified !== true ||
-      String(firebaseUser.email || "").toLowerCase() !== ADMIN_EMAIL
-    ) {
-      return res.status(403).json({ error: "Apenas o administrador do ClassicFlix pode importar ou atualizar produções." });
-    }
-    return next();
-  } catch (error) {
-    console.error("[Wikidata import] Firebase verification failed:", error);
-    return res.status(503).json({ error: "Não foi possível validar a autenticação agora." });
-  }
-}
 
 function rateLimitAdmin(req: Request, res: Response, next: NextFunction) {
   const forwarded = req.headers["x-forwarded-for"];
@@ -212,9 +153,10 @@ const extractFieldValue = (
 
 export const createWikidataImportRouter = () => {
   const router = express.Router();
-  router.use(verifyFirebaseAdmin, rateLimitAdmin);
+  router.use(verifyClassicFlixAdmin, rateLimitAdmin);
 
   router.post("/", async (req, res) => {
+    const actorEmail = getAdminActor(req)?.email || "admin@classicflix.app";
     const body = req.body || {};
     const action = body.action === "update" ? "update" : body.action === "insert" ? "insert" : null;
     const rawQid = typeof body.movie?.wikidataid === "string" ? body.movie.wikidataid.trim().toUpperCase() : "";
@@ -302,7 +244,7 @@ export const createWikidataImportRouter = () => {
           source: "wikidata",
           action,
           requested_by: null,
-          requested_email: ADMIN_EMAIL,
+          requested_email: actorEmail,
           status: "completed",
           item_count: 1,
           details: {
@@ -538,7 +480,7 @@ export const createWikidataImportRouter = () => {
               source: nullIfEmpty(srcMeta?.source) || "wikidata",
               source_url: safeHttpUrl(srcMeta?.url),
               actor_id: null,
-              actor_email: ADMIN_EMAIL,
+              actor_email: actorEmail,
             });
           }
         }

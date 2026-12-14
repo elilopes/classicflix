@@ -32,6 +32,23 @@ import { WikidataTitleRecovery } from './WikidataTitleRecovery';
 import { translateWikidataMetadata } from '../services/translateService';
 import { auth } from '../firebase';
 import {
+  ADMIN_AUTH_UPDATED_EVENT,
+  AdminTab,
+  buildAdminRequestInit,
+  getStoredClassicFlixUser,
+  hasClientAdminSession,
+  isClassicFlixAdminUser,
+  notifyAdminAuthUpdated,
+} from '../utils/adminAuth';
+import {
+  getWikipediaAuthUrl,
+  getWikipediaOAuthStatus,
+  loginWithWikipediaBotPassword,
+  loginWithWikipediaToken,
+  saveWikipediaUser,
+} from '../services/wikipediaAuthService';
+import { signInWithGoogle } from '../services/supabaseClient';
+import {
   connectGoogleDrive,
   getGoogleDriveAccessToken,
   getGoogleDriveUserEmail,
@@ -57,24 +74,31 @@ import {
 interface AdminDeleteModalProps {
   movies: Movie[];
   currentUserEmail: string;
+  initialTab?: AdminTab;
   onClose: () => void;
   onRefresh: () => void;
   language?: AppLanguage;
 }
 
-type AdminTab = 'delete' | 'tv_copyright' | 'pd_search' | 'wikidata_descriptions' | 'wikidata_audit' | 'wikidata_titles';
 type CatalogCheckScope = 'series_only' | 'all_qids';
 type CatalogCheckFilter = 'all' | 'pd_series' | 'non_pd_series' | 'with_video';
 
 export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
   movies,
+  initialTab = 'delete',
   onClose,
   onRefresh,
   language = 'pt',
 }) => {
   const t = APP_TRANSLATIONS[language] || APP_TRANSLATIONS['pt'];
   const instanceLabels = t.adminInstanceLabels || APP_TRANSLATIONS['pt'].adminInstanceLabels;
-  const [activeTab, setActiveTab] = useState<AdminTab>('delete');
+  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   // --- Tab 1: Excluir Produções ---
   const [titleSearch, setTitleSearch] = useState('');
@@ -111,13 +135,125 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
   const [isWikidataDescriptionAction, setIsWikidataDescriptionAction] = useState(false);
   const [wikidataDescriptionError, setWikidataDescriptionError] = useState('');
 
+  const [wikiOAuthNeedsConnect, setWikiOAuthNeedsConnect] = useState(false);
+  const [wikiOAuthConfigured, setWikiOAuthConfigured] = useState(false);
+  const [wikiAuthMethodInput, setWikiAuthMethodInput] = useState<'bot' | 'token'>('bot');
+  const [wikiBotUserInput, setWikiBotUserInput] = useState('Elilopes@');
+  const [wikiBotPassInput, setWikiBotPassInput] = useState('');
+  const [wikiTokenInput, setWikiTokenInput] = useState('');
+  const [wikiAuthBusy, setWikiAuthBusy] = useState(false);
+  const [wikiAuthInlineError, setWikiAuthInlineError] = useState('');
+
+  const refreshWikiBackendStatus = async () => {
+    const stored = getStoredClassicFlixUser();
+    if (!auth.currentUser && stored?.provider === 'wikipedia' && isClassicFlixAdminUser(stored)) {
+      try {
+        const status = await getWikipediaOAuthStatus();
+        setWikiOAuthConfigured(Boolean(status.configured));
+        setWikiOAuthNeedsConnect(!status.authenticated);
+      } catch {
+        setWikiOAuthNeedsConnect(true);
+      }
+    } else {
+      setWikiOAuthNeedsConnect(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshWikiBackendStatus();
+    const onAuthUpdated = () => {
+      void refreshWikiBackendStatus();
+    };
+    const onOAuthMsg = (event: MessageEvent) => {
+      if (event.data?.type === 'WIKIPEDIA_AUTH_SUCCESS') {
+        setTimeout(() => {
+          void refreshWikiBackendStatus();
+          notifyAdminAuthUpdated();
+        }, 300);
+      }
+    };
+    window.addEventListener(ADMIN_AUTH_UPDATED_EVENT, onAuthUpdated);
+    window.addEventListener('message', onOAuthMsg);
+    return () => {
+      window.removeEventListener(ADMIN_AUTH_UPDATED_EVENT, onAuthUpdated);
+      window.removeEventListener('message', onOAuthMsg);
+    };
+  }, [movies]);
+
+  const handleConnectWikiOAuth = async () => {
+    setWikiAuthInlineError('');
+    try {
+      const urlData = await getWikipediaAuthUrl();
+      if (!urlData.configured || !urlData.url) {
+        setWikiAuthInlineError(urlData.message || 'OAuth 2.0 da Wikimedia não está configurado no servidor.');
+        return;
+      }
+      const width = 650;
+      const height = 750;
+      const left = window.screen.width / 2 - width / 2;
+      const top = window.screen.height / 2 - height / 2;
+      window.open(
+        urlData.url,
+        'wikipedia_oauth_popup',
+        `width=${width},height=${height},left=${left},top=${top},scrollbars=yes`
+      );
+    } catch (err: any) {
+      setWikiAuthInlineError(err?.message || 'Não foi possível abrir o login OAuth da Wikipedia.');
+    }
+  };
+
+  const handleInlineWikiCredentialSubmit = async () => {
+    setWikiAuthBusy(true);
+    setWikiAuthInlineError('');
+    try {
+      const verifiedUser =
+        wikiAuthMethodInput === 'token'
+          ? await loginWithWikipediaToken(wikiTokenInput.trim())
+          : await loginWithWikipediaBotPassword(wikiBotUserInput.trim(), wikiBotPassInput);
+      await saveWikipediaUser(verifiedUser);
+      setWikiOAuthNeedsConnect(false);
+      setWikiBotPassInput('');
+      setWikiTokenInput('');
+      setStatusMessage({
+        type: 'success',
+        text: `Sessão administrativa de @${verifiedUser.displayName} autenticada no servidor.`,
+      });
+      notifyAdminAuthUpdated();
+    } catch (err: any) {
+      setWikiAuthInlineError(err?.message || 'Falha na autenticação Wikimedia.');
+    } finally {
+      setWikiAuthBusy(false);
+    }
+  };
+
+  const handleInlineGoogleAdminLogin = async () => {
+    setWikiAuthBusy(true);
+    setWikiAuthInlineError('');
+    try {
+      const result = await signInWithGoogle();
+      if (result.error) {
+        setWikiAuthInlineError(result.error.message || 'Erro no login Google.');
+        return;
+      }
+      setWikiOAuthNeedsConnect(false);
+      setStatusMessage({
+        type: 'success',
+        text: 'Sessão administrativa Google autenticada com sucesso.',
+      });
+      notifyAdminAuthUpdated();
+    } catch (err: any) {
+      setWikiAuthInlineError(err?.message || 'Erro ao conectar com Google.');
+    } finally {
+      setWikiAuthBusy(false);
+    }
+  };
+
   const fetchWikidataDescriptionStatus = async () => {
-    const user = auth.currentUser;
-    if (!user) throw new Error('Faça login com a conta Google autorizada para consultar o processamento.');
-    const token = await user.getIdToken();
-    const response = await fetch('/api/admin/wikidata-descriptions/status', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    if (!hasClientAdminSession()) {
+      throw new Error('Faça login com a conta administradora autorizada para consultar o processamento.');
+    }
+    const reqInit = await buildAdminRequestInit();
+    const response = await fetch('/api/admin/wikidata-descriptions/status', reqInit);
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || 'Falha ao consultar o processamento.');
     setWikidataDescriptionJob(data.job || null);
@@ -128,19 +264,15 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
   };
 
   const handleWikidataDescriptionAction = async (action: 'start' | 'pause' | 'resume') => {
-    const user = auth.currentUser;
-    if (!user) {
-      setWikidataDescriptionError('A sessão Google não está ativa. Entre novamente no ClassicFlix.');
+    if (!hasClientAdminSession()) {
+      setWikidataDescriptionError('A sessão administrativa não está ativa. Entre novamente no ClassicFlix.');
       return;
     }
     setIsWikidataDescriptionAction(true);
     setWikidataDescriptionError('');
     try {
-      const token = await user.getIdToken();
-      const response = await fetch(`/api/admin/wikidata-descriptions/${action}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const reqInit = await buildAdminRequestInit({ method: 'POST' });
+      const response = await fetch(`/api/admin/wikidata-descriptions/${action}`, reqInit);
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Não foi possível executar a ação.');
       await fetchWikidataDescriptionStatus();
@@ -163,9 +295,12 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
       }
     };
     void refresh();
+    const onAuthUpdated = () => { void refresh(); };
+    window.addEventListener(ADMIN_AUTH_UPDATED_EVENT, onAuthUpdated);
     const timer = window.setInterval(() => { void refresh(); }, 8000);
     return () => {
       active = false;
+      window.removeEventListener(ADMIN_AUTH_UPDATED_EVENT, onAuthUpdated);
       window.clearInterval(timer);
     };
   }, [activeTab]);
@@ -199,6 +334,9 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
     if (getGoogleDriveAccessToken()) {
       setDriveConnected(true);
       setDriveUserEmail(getGoogleDriveUserEmail());
+      return;
+    }
+    if (!auth.currentUser) {
       return;
     }
 
@@ -712,9 +850,10 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
     <div className="modal d-block" style={{ backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 1100 }}>
       <div className="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
         <div className="modal-content bg-dark border-danger text-white shadow-lg">
-          <div className="modal-header border-danger bg-danger bg-opacity-10 d-flex justify-content-between align-items-center">
-            <h5 className="modal-title d-flex align-items-center gap-2 text-danger fw-bold">
-              <ShieldAlert size={24} /> {t.adminPanelTitle || 'Painel do Administrador'}
+          <div className="modal-header py-2 py-md-3 px-3 border-danger bg-danger bg-opacity-10 d-flex justify-content-between align-items-center">
+            <h5 className="modal-title d-flex align-items-center gap-2 text-danger fw-bold fs-6 fs-md-5 mb-0">
+              <ShieldAlert size={20} className="flex-shrink-0" />
+              <span>{t.adminPanelTitle || 'Painel do Administrador'}</span>
             </h5>
             <button
               className="btn-close btn-close-white"
@@ -723,89 +862,216 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
             ></button>
           </div>
 
-          <div className="px-3 pt-3 border-bottom border-secondary bg-black bg-opacity-50">
-            <ul className="nav nav-tabs border-0 gap-2">
+          <div className="px-2 px-md-3 pt-2 pt-md-3 border-bottom border-secondary bg-black bg-opacity-50">
+            <ul className="nav nav-tabs border-0 admin-modal-tabs">
               <li className="nav-item">
                 <button
                   type="button"
-                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-2 ${
+                  title={t.adminTabDelete || 'Gerenciar / Excluir Produções'}
+                  aria-label={t.adminTabDelete || 'Gerenciar / Excluir Produções'}
+                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-1 gap-md-2 ${
                     activeTab === 'delete'
                       ? 'bg-danger text-white fw-bold'
                       : 'bg-dark text-white-50'
                   }`}
                   onClick={() => setActiveTab('delete')}
                 >
-                  <Trash2 size={16} />
-                  <span>{t.adminTabDelete || 'Gerenciar / Excluir Produções'}</span>
+                  <Trash2 size={15} className="flex-shrink-0" />
+                  <span className="d-none d-md-inline">{t.adminTabDelete || 'Gerenciar / Excluir Produções'}</span>
+                  <span className="d-inline d-md-none">Excluir</span>
                 </button>
               </li>
               <li className="nav-item">
                 <button
                   type="button"
-                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-2 ${
+                  title={t.adminTabTvCopyright || 'Verificar Séries TV em Domínio Público'}
+                  aria-label={t.adminTabTvCopyright || 'Verificar Séries TV em Domínio Público'}
+                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-1 gap-md-2 ${
                     activeTab === 'tv_copyright'
                       ? 'bg-info text-dark fw-bold'
                       : 'bg-dark text-white-50'
                   }`}
                   onClick={() => setActiveTab('tv_copyright')}
                 >
-                  <Tv size={16} />
-                  <span>{t.adminTabTvCopyright || 'Verificar Séries TV em Domínio Público'}</span>
+                  <Tv size={15} className="flex-shrink-0" />
+                  <span className="d-none d-md-inline">{t.adminTabTvCopyright || 'Verificar Séries TV em Domínio Público'}</span>
+                  <span className="d-inline d-md-none">Séries TV</span>
                 </button>
               </li>
               <li className="nav-item">
                 <button
                   type="button"
-                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-2 ${
+                  title={t.adminTabPdSearch || 'Pesquisar Domínio Público (Wikidata)'}
+                  aria-label={t.adminTabPdSearch || 'Pesquisar Domínio Público (Wikidata)'}
+                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-1 gap-md-2 ${
                     activeTab === 'pd_search'
                       ? 'bg-success text-white fw-bold'
                       : 'bg-dark text-white-50'
                   }`}
                   onClick={() => setActiveTab('pd_search')}
                 >
-                  <Search size={16} />
-                  <span>{t.adminTabPdSearch || 'Pesquisar Domínio Público (Wikidata)'}</span>
+                  <Search size={15} className="flex-shrink-0" />
+                  <span className="d-none d-md-inline">{t.adminTabPdSearch || 'Pesquisar Domínio Público (Wikidata)'}</span>
+                  <span className="d-inline d-md-none">Domínio Público</span>
                 </button>
               </li>
               <li className="nav-item">
                 <button
                   type="button"
-                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-2 ${
+                  title="Descrições Wikidata"
+                  aria-label="Descrições Wikidata"
+                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-1 gap-md-2 ${
                     activeTab === 'wikidata_descriptions'
                       ? 'bg-primary text-white fw-bold'
                       : 'bg-dark text-white-50'
                   }`}
                   onClick={() => setActiveTab('wikidata_descriptions')}
                 >
-                  <Languages size={16} />
-                  <span>Descrições Wikidata</span>
+                  <Languages size={15} className="flex-shrink-0" />
+                  <span className="d-none d-md-inline">Descrições Wikidata</span>
+                  <span className="d-inline d-md-none">Descrições</span>
                 </button>
               </li>
               <li className="nav-item">
                 <button
                   type="button"
-                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-2 ${
+                  title="Auditoria Wikidata"
+                  aria-label="Auditoria Wikidata"
+                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-1 gap-md-2 ${
                     activeTab === 'wikidata_audit'
                       ? 'bg-info text-dark fw-bold'
                       : 'bg-dark text-white-50'
                   }`}
                   onClick={() => setActiveTab('wikidata_audit')}
                 >
-                  <ShieldCheck size={16} />
-                  <span>Auditoria Wikidata</span>
+                  <ShieldCheck size={15} className="flex-shrink-0" />
+                  <span className="d-none d-md-inline">Auditoria Wikidata</span>
+                  <span className="d-inline d-md-none">Auditoria</span>
                 </button>
               </li>
               <li className="nav-item">
-                <button type="button"
-                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-2 ${activeTab === 'wikidata_titles' ? 'bg-primary text-white fw-bold' : 'bg-dark text-white-50'}`}
-                  onClick={() => setActiveTab('wikidata_titles')}>
-                  <Languages size={16} /><span>Recuperar títulos</span>
+                <button
+                  type="button"
+                  title="Recuperar títulos"
+                  aria-label="Recuperar títulos"
+                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-1 gap-md-2 ${
+                    activeTab === 'wikidata_titles' ? 'bg-primary text-white fw-bold' : 'bg-dark text-white-50'
+                  }`}
+                  onClick={() => setActiveTab('wikidata_titles')}
+                >
+                  <Languages size={15} className="flex-shrink-0" />
+                  <span className="d-none d-md-inline">Recuperar títulos</span>
+                  <span className="d-inline d-md-none">Títulos</span>
                 </button>
               </li>
             </ul>
           </div>
 
           <div className="modal-body custom-scrollbar">
+            {wikiOAuthNeedsConnect && (
+              <div className="alert alert-warning border-warning py-3 px-3 mb-3">
+                <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+                  <div>
+                    <div className="fw-bold small">
+                      Autenticação administrativa necessária no servidor para <strong>@Elilopes</strong>
+                    </div>
+                    <div className="small text-dark-emphasis">
+                      A verificação rápida valida apenas o nome público na Wikipedia. Para proteger o catálogo e executar ferramentas administrativas, autentique com BotPassword (<code>Elilopes@bot</code>), Token OAuth 2.0 Wikimedia{wikiOAuthConfigured ? ', OAuth Popup' : ''} ou conta Google autorizada.
+                    </div>
+                  </div>
+                  <div className="d-flex flex-wrap gap-2">
+                    {wikiOAuthConfigured && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-warning fw-bold"
+                        onClick={handleConnectWikiOAuth}
+                        disabled={wikiAuthBusy}
+                      >
+                        Conectar OAuth Wikipedia
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-dark fw-bold"
+                      onClick={handleInlineGoogleAdminLogin}
+                      disabled={wikiAuthBusy}
+                    >
+                      Entrar com Google (liclopes@gmail.com)
+                    </button>
+                  </div>
+                </div>
+
+                {wikiAuthInlineError && (
+                  <div className="alert alert-danger py-1 px-2 small mb-2">{wikiAuthInlineError}</div>
+                )}
+
+                <div className="d-flex flex-wrap align-items-center gap-2 mt-2">
+                  <div className="btn-group btn-group-sm">
+                    <button
+                      type="button"
+                      className={`btn ${wikiAuthMethodInput === 'bot' ? 'btn-dark' : 'btn-outline-dark'}`}
+                      onClick={() => setWikiAuthMethodInput('bot')}
+                    >
+                      BotPassword
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${wikiAuthMethodInput === 'token' ? 'btn-dark' : 'btn-outline-dark'}`}
+                      onClick={() => setWikiAuthMethodInput('token')}
+                    >
+                      Token OAuth 2.0
+                    </button>
+                  </div>
+
+                  {wikiAuthMethodInput === 'bot' ? (
+                    <>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm"
+                        style={{ maxWidth: '185px' }}
+                        placeholder="Elilopes@bot"
+                        value={wikiBotUserInput}
+                        onChange={(e) => setWikiBotUserInput(e.target.value)}
+                      />
+                      <input
+                        type="password"
+                        className="form-control form-control-sm"
+                        style={{ maxWidth: '185px' }}
+                        placeholder="Senha do BotPassword"
+                        value={wikiBotPassInput}
+                        onChange={(e) => setWikiBotPassInput(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') handleInlineWikiCredentialSubmit(); }}
+                      />
+                    </>
+                  ) : (
+                    <input
+                      type="password"
+                      className="form-control form-control-sm flex-grow-1"
+                      style={{ minWidth: '220px' }}
+                      placeholder="Access Token OAuth 2.0 da Wikimedia"
+                      value={wikiTokenInput}
+                      onChange={(e) => setWikiTokenInput(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') handleInlineWikiCredentialSubmit(); }}
+                    />
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary fw-bold d-inline-flex align-items-center gap-1"
+                    onClick={handleInlineWikiCredentialSubmit}
+                    disabled={
+                      wikiAuthBusy ||
+                      (wikiAuthMethodInput === 'bot'
+                        ? !wikiBotUserInput.trim() || !wikiBotPassInput
+                        : !wikiTokenInput.trim())
+                    }
+                  >
+                    {wikiAuthBusy && <Loader2 size={13} className="animate-spin" />}
+                    <span>Autenticar</span>
+                  </button>
+                </div>
+              </div>
+            )}
             {statusMessage && (
               <div
                 className={`alert alert-${statusMessage.type} py-2 px-3 d-flex justify-content-between align-items-center mb-3`}

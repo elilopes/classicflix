@@ -4,6 +4,7 @@ import { Movie, UserMovieInteraction } from '../types.ts';
 import { getSupabase, getCurrentUser as getSupabaseUser, isValidUuid } from './bd.ts';
 import { getGoogleDrivePosterUrl } from './drivePosterMap.ts';
 import { auth, db, collection, doc, setDoc, getDocs, getDocFromServer, query, where, serverTimestamp, Timestamp } from '../firebase.ts';
+import { buildAdminRequestInit, hasClientAdminSession } from '../utils/adminAuth.ts';
 
 enum FirestoreOperationType {
     CREATE = 'create',
@@ -426,17 +427,14 @@ export const persistWikidataProduction = async (input: PersistWikidataProduction
         }
     }
 
-    const fbUser = auth.currentUser;
-    if (!fbUser) {
-        throw new Error('Faça login com a conta Google autorizada (liclopes@gmail.com) para importar produções.');
+    if (!hasClientAdminSession()) {
+        throw new Error('Faça login com a conta Google autorizada (liclopes@gmail.com) ou Wikipedia (@Elilopes) para importar produções.');
     }
 
-    const token = await fbUser.getIdToken();
-    const response = await fetch('/api/admin/wikidata-import', {
+    const reqInit = await buildAdminRequestInit({
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
             action: input.action,
@@ -449,6 +447,7 @@ export const persistWikidataProduction = async (input: PersistWikidataProduction
             media: input.media || [],
         }),
     });
+    const response = await fetch('/api/admin/wikidata-import', reqInit);
     const responseText = await response.text();
     let payload: any = {};
     try {
@@ -488,17 +487,12 @@ export const getWikidataImportHistory = async (limit = 50) => {
         }
     }
 
-    const fbUser = auth.currentUser;
-    if (!fbUser) {
-        throw new Error('Faça login com a conta Google autorizada para consultar o histórico.');
+    if (!hasClientAdminSession()) {
+        throw new Error('Faça login com a conta administradora autorizada para consultar o histórico.');
     }
 
-    const token = await fbUser.getIdToken();
-    const response = await fetch(`/api/admin/wikidata-import/history?limit=${encodeURIComponent(String(limit))}`, {
-        headers: {
-            Authorization: `Bearer ${token}`,
-        },
-    });
+    const reqInit = await buildAdminRequestInit();
+    const response = await fetch(`/api/admin/wikidata-import/history?limit=${encodeURIComponent(String(limit))}`, reqInit);
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
         throw new Error(payload?.error || 'Falha ao consultar histórico de importações.');
@@ -563,8 +557,35 @@ export const updateSupabaseMovie = async (wikidataId: string, updates: any) => {
     }
 };
 
-// Fix: Implement deleteSupabaseMovies to remove movie records
+// Fix: Implement deleteSupabaseMovies to remove movie records via authenticated admin API (with fallback if service role unavailable)
 export const deleteSupabaseMovies = async (wikidataIds: string[]) => {
+    const cleanIds = Array.from(
+        new Set(wikidataIds.map((id) => String(id || '').trim().toUpperCase()).filter(Boolean))
+    );
+    if (cleanIds.length === 0) return;
+
+    if (hasClientAdminSession()) {
+        try {
+            const reqInit = await buildAdminRequestInit({
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ qids: cleanIds }),
+            });
+            const response = await fetch('/api/admin/wikidata-catalog-audit/movies/batch-delete', reqInit);
+            if (response.ok) {
+                return;
+            }
+            const payload = await response.json().catch(() => ({}));
+            if (response.status !== 503) {
+                throw new Error(payload?.error || 'Falha ao excluir produções do catálogo.');
+            }
+        } catch (err: any) {
+            if (!String(err?.message || '').includes('503')) {
+                throw err;
+            }
+        }
+    }
+
     const supabase = await getSupabase();
     if (!supabase) return;
     const { error } = await supabase.from('movies').delete().in('wikidataid', wikidataIds);

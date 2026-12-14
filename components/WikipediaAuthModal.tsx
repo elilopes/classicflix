@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { X, ExternalLink, Loader2, KeyRound, CheckCircle, UserCheck, ShieldCheck } from 'lucide-react';
 import {
   verifyWikipediaUser,
+  loginWithWikipediaToken,
+  loginWithWikipediaBotPassword,
   WikipediaUser,
   saveWikipediaUser,
   getWikipediaAuthUrl,
@@ -36,6 +38,11 @@ export const WikipediaAuthModal: React.FC<WikipediaAuthModalProps> = ({
   authUrlData
 }) => {
   const [usernameInput, setUsernameInput] = useState('');
+  const [credentialMode, setCredentialMode] = useState<'token' | 'bot'>('bot');
+  const [oauthAccessTokenInput, setOauthAccessTokenInput] = useState('');
+  const [botUsernameInput, setBotUsernameInput] = useState('');
+  const [botPasswordInput, setBotPasswordInput] = useState('');
+  const [credentialLoading, setCredentialLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -130,6 +137,29 @@ export const WikipediaAuthModal: React.FC<WikipediaAuthModalProps> = ({
       setError(err.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCredentialLogin = async () => {
+    setCredentialLoading(true);
+    setError(null);
+    try {
+      const authedUser =
+        credentialMode === 'token'
+          ? await loginWithWikipediaToken(oauthAccessTokenInput.trim())
+          : await loginWithWikipediaBotPassword(botUsernameInput.trim(), botPasswordInput);
+      await saveWikipediaUser(authedUser);
+      onSuccess(authedUser);
+      onClose();
+    } catch (err: any) {
+      setError(
+        err?.message ||
+          (isPt
+            ? 'Não foi possível validar a credencial na Wikimedia.'
+            : 'Could not verify Wikimedia credential.')
+      );
+    } finally {
+      setCredentialLoading(false);
     }
   };
 
@@ -274,16 +304,108 @@ export const WikipediaAuthModal: React.FC<WikipediaAuthModalProps> = ({
                 </div>
               </div>
 
+              {/* Real Wikimedia Credential Login (OAuth Token or BotPassword) */}
+              <div className="bg-black bg-opacity-40 border border-info border-opacity-50 rounded-3 p-3 mb-4">
+                <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                  <h6 className="fw-bold text-info mb-0 d-flex align-items-center gap-2">
+                    <KeyRound size={17} />
+                    {isPt
+                      ? 'Login Verificado Wikimedia (Acesso Admin / Edição)'
+                      : 'Verified Wikimedia Login (Admin / Edit Access)'}
+                  </h6>
+                  <div className="btn-group btn-group-sm">
+                    <button
+                      type="button"
+                      className={`btn ${credentialMode === 'bot' ? 'btn-info text-dark fw-bold' : 'btn-outline-secondary text-white-50'}`}
+                      onClick={() => setCredentialMode('bot')}
+                    >
+                      BotPassword
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${credentialMode === 'token' ? 'btn-info text-dark fw-bold' : 'btn-outline-secondary text-white-50'}`}
+                      onClick={() => setCredentialMode('token')}
+                    >
+                      Token OAuth 2.0
+                    </button>
+                  </div>
+                </div>
+                <p className="text-white-50 small mb-3">
+                  {credentialMode === 'bot'
+                    ? isPt
+                      ? 'Use uma senha de bot gerada em Special:BotPasswords na Wikimedia (ex.: Elilopes@classicflix) para autenticar sua conta com sessão segura no servidor.'
+                      : 'Use a BotPassword generated at Wikimedia Special:BotPasswords (e.g. Elilopes@classicflix) to authenticate securely on the server.'
+                    : isPt
+                      ? 'Cole um Access Token OAuth 2.0 (Owner-Only Consumer na Wikimedia) para autenticar sua conta e liberar operações administrativas e edição no Wikidata.'
+                      : 'Paste a Wikimedia OAuth 2.0 Access Token (Owner-Only Consumer) to authenticate your account with full admin & Wikidata write access.'}
+                </p>
+
+                {credentialMode === 'bot' ? (
+                  <div className="row g-2">
+                    <div className="col-sm-6">
+                      <input
+                        type="text"
+                        className="form-control form-control-sm bg-dark text-white border-secondary"
+                        placeholder={isPt ? 'Usuário Bot (ex: Elilopes@bot)' : 'Bot username (e.g. Elilopes@bot)'}
+                        value={botUsernameInput}
+                        onChange={(e) => setBotUsernameInput(e.target.value)}
+                      />
+                    </div>
+                    <div className="col-sm-6">
+                      <input
+                        type="password"
+                        className="form-control form-control-sm bg-dark text-white border-secondary"
+                        placeholder={isPt ? 'Senha do Bot' : 'Bot password'}
+                        value={botPasswordInput}
+                        onChange={(e) => setBotPasswordInput(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') handleCredentialLogin(); }}
+                      />
+                    </div>
+                    <div className="col-12 d-flex justify-content-end mt-2">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-info text-dark fw-bold d-inline-flex align-items-center gap-2"
+                        onClick={handleCredentialLogin}
+                        disabled={credentialLoading || !botUsernameInput.trim() || !botPasswordInput}
+                      >
+                        {credentialLoading ? <Loader2 className="animate-spin" size={14} /> : <ShieldCheck size={14} />}
+                        <span>{isPt ? 'Entrar com BotPassword' : 'Sign in with BotPassword'}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="input-group input-group-sm">
+                    <input
+                      type="password"
+                      className="form-control bg-dark text-white border-secondary"
+                      placeholder={isPt ? 'Cole o Access Token OAuth 2.0 da Wikimedia' : 'Paste Wikimedia OAuth 2.0 Access Token'}
+                      value={oauthAccessTokenInput}
+                      onChange={(e) => setOauthAccessTokenInput(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') handleCredentialLogin(); }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-info text-dark fw-bold d-inline-flex align-items-center gap-2"
+                      onClick={handleCredentialLogin}
+                      disabled={credentialLoading || !oauthAccessTokenInput.trim()}
+                    >
+                      {credentialLoading ? <Loader2 className="animate-spin" size={14} /> : <ShieldCheck size={14} />}
+                      <span>{isPt ? 'Validar Token' : 'Verify Token'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {/* Instant Verification / Login */}
               <div className="bg-black bg-opacity-30 border border-secondary rounded-3 p-3">
                 <h6 className="fw-bold text-white mb-2 d-flex align-items-center gap-2">
                   <UserCheck size={18} className="text-success" />
-                  {isPt ? 'Verificação Rápida por Usuário Wikipedia (Sem Token de Escrita)' : 'Quick Wikipedia Username Verification (No Write Token)'}
+                  {isPt ? 'Verificação Rápida por Usuário Wikipedia (Apenas Perfil)' : 'Quick Wikipedia Username Verification (Profile Only)'}
                 </h6>
                 <p className="text-white-50 small mb-3">
                   {isPt
-                    ? 'Digite seu nome de usuário da Wikipedia (qualquer idioma: pt, en, etc.) para validar seu perfil público e entrar imediatamente (para editar itens no Wikidata com sua conta, use o login OAuth completo acima):'
-                    : 'Enter your Wikipedia username (any language: pt, en, etc.) to validate your public profile immediately (full Wikidata OAuth edits require the OAuth popup above):'}
+                    ? 'Consulta apenas seu perfil público da Wikipedia para listas pessoais. Para ações administrativas no servidor, utilize OAuth 2.0, BotPassword ou Token OAuth acima.'
+                    : 'Looks up your public Wikipedia profile for personal lists. Server admin actions require OAuth 2.0, BotPassword, or an OAuth Token above.'}
                 </p>
 
                 <div className="input-group mb-3">

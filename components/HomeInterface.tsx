@@ -24,12 +24,22 @@ import {
   Clock,
   Sparkles,
   Gamepad2,
+  Trash2,
+  Tv,
+  Languages,
+  ShieldCheck,
 } from 'lucide-react';
 import { AppLanguage, FilterState, Movie, UserMovieInteraction } from '../types';
 import { FilterBar } from './FilterBar';
 import { MovieCard, SkeletonCard } from './MovieCard';
 import { AiConcierge } from './AiConcierge';
 import { UserListTab } from './UserListsModal';
+import {
+  AdminTab,
+  PRIMARY_ADMIN_EMAIL,
+  ADMIN_WIKIPEDIA_USERNAMES,
+  isClassicFlixAdminUser,
+} from '../utils/adminAuth';
 
 /**
  * ============================================================================
@@ -41,7 +51,8 @@ import { UserListTab } from './UserListsModal';
 export const HOME_UI_CONFIG = {
   brandName: 'CLASSICFLIX',
   footerBrandName: 'LIBRARY CLASSICFLIX',
-  adminEmail: 'liclopes@gmail.com',
+  adminEmail: PRIMARY_ADMIN_EMAIL,
+  adminWikipediaUsernames: ADMIN_WIKIPEDIA_USERNAMES,
   skeletonCount: 24,
   loadMoreBatchSize: 48,
   languages: [
@@ -124,7 +135,7 @@ export interface HomeInterfaceProps {
   onOpenBestReviews: () => void;
   onOpenAddMovie: () => void;
   onOpenMcp: () => void;
-  onOpenAdmin: () => void;
+  onOpenAdmin: (initialTab?: AdminTab) => void;
   onOpenUserLists: (tab: UserListTab) => void;
   onOpenMiniGames: () => void;
   onOpenGalaxyView: () => void;
@@ -377,20 +388,27 @@ export const HomeNavbar: React.FC<HomeInterfaceProps> = ({
 
               {isUserMenuOpen && (
                 <ul
-                  className="dropdown-menu dropdown-menu-dark dropdown-menu-end shadow-lg border-secondary show"
+                  className="dropdown-menu dropdown-menu-dark dropdown-menu-end shadow-lg border-secondary show custom-scrollbar"
                   style={{
                     position: 'absolute',
                     right: 0,
                     top: '100%',
                     marginTop: '4px',
                     zIndex: 2500,
-                    minWidth: '240px',
+                    minWidth: '260px',
+                    maxHeight: '80vh',
+                    overflowY: 'auto',
                   }}
                 >
                   {user.provider === 'wikipedia' && (
                     <li className="px-3 py-2 border-bottom border-secondary small">
-                      <div className="text-white-50 xsmall text-uppercase">
-                        {appLanguage === 'pt' ? 'Conta Wikipedia' : 'Wikipedia Account'}
+                      <div className="d-flex align-items-center justify-content-between gap-2">
+                        <span className="text-white-50 xsmall text-uppercase">
+                          {appLanguage === 'pt' ? 'Conta Wikipedia' : 'Wikipedia Account'}
+                        </span>
+                        {isClassicFlixAdminUser(user) && (
+                          <span className="badge bg-danger">Admin</span>
+                        )}
                       </div>
                       <div className="fw-bold text-info">@{user.displayName}</div>
                       {user.user_metadata?.edit_count !== undefined && (
@@ -428,19 +446,100 @@ export const HomeNavbar: React.FC<HomeInterfaceProps> = ({
                     </button>
                   </li>
 
-                  {user?.email === HOME_UI_CONFIG.adminEmail && (
-                    <li>
-                      <button
-                        className="dropdown-item py-2 d-flex align-items-center gap-2 text-danger"
-                        onClick={() => {
-                          onOpenAdmin();
-                          setIsUserMenuOpen(false);
-                        }}
-                      >
-                        <ShieldAlert size={16} />
-                        <span>Admin</span>
-                      </button>
-                    </li>
+                  {isClassicFlixAdminUser(user) && (
+                    <>
+                      <li>
+                        <hr className="dropdown-divider border-secondary my-1" />
+                      </li>
+                      <li className="px-3 pt-2 pb-1 text-danger xsmall fw-bold text-uppercase d-flex align-items-center gap-1">
+                        <ShieldAlert size={13} />
+                        <span>{appLanguage === 'pt' ? 'Funções de Admin' : 'Admin Functions'}</span>
+                      </li>
+                      <li>
+                        <button
+                          className="dropdown-item py-2 d-flex align-items-center gap-2 text-danger fw-semibold"
+                          onClick={() => {
+                            onOpenAdmin('delete');
+                            setIsUserMenuOpen(false);
+                          }}
+                        >
+                          <ShieldAlert size={16} />
+                          <span>{appLanguage === 'pt' ? 'Painel Admin' : 'Admin Panel'}</span>
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          className="dropdown-item py-2 d-flex align-items-center gap-2 text-light"
+                          onClick={() => {
+                            onOpenAdmin('delete');
+                            setIsUserMenuOpen(false);
+                          }}
+                        >
+                          <Trash2 size={15} className="text-danger flex-shrink-0" />
+                          <span>{t.adminTabDelete || 'Gerenciar / Excluir Produções'}</span>
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          className="dropdown-item py-2 d-flex align-items-center gap-2 text-light"
+                          onClick={() => {
+                            onOpenAdmin('tv_copyright');
+                            setIsUserMenuOpen(false);
+                          }}
+                        >
+                          <Tv size={15} className="text-info flex-shrink-0" />
+                          <span>{t.adminTabTvCopyright || 'Verificar Séries TV em DP'}</span>
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          className="dropdown-item py-2 d-flex align-items-center gap-2 text-light"
+                          onClick={() => {
+                            onOpenAdmin('pd_search');
+                            setIsUserMenuOpen(false);
+                          }}
+                        >
+                          <Search size={15} className="text-success flex-shrink-0" />
+                          <span>{t.adminTabPdSearch || 'Pesquisar Domínio Público'}</span>
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          className="dropdown-item py-2 d-flex align-items-center gap-2 text-light"
+                          onClick={() => {
+                            onOpenAdmin('wikidata_descriptions');
+                            setIsUserMenuOpen(false);
+                          }}
+                        >
+                          <Languages size={15} className="text-primary flex-shrink-0" />
+                          <span>{appLanguage === 'pt' ? 'Descrições Wikidata' : 'Wikidata Descriptions'}</span>
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          className="dropdown-item py-2 d-flex align-items-center gap-2 text-light"
+                          onClick={() => {
+                            onOpenAdmin('wikidata_audit');
+                            setIsUserMenuOpen(false);
+                          }}
+                        >
+                          <ShieldCheck size={15} className="text-info flex-shrink-0" />
+                          <span>{appLanguage === 'pt' ? 'Auditoria Wikidata' : 'Wikidata Audit'}</span>
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          className="dropdown-item py-2 d-flex align-items-center gap-2 text-light"
+                          onClick={() => {
+                            onOpenAdmin('wikidata_titles');
+                            setIsUserMenuOpen(false);
+                          }}
+                        >
+                          <RefreshCw size={15} className="text-primary flex-shrink-0" />
+                          <span>{appLanguage === 'pt' ? 'Recuperar Títulos (P1476)' : 'Recover Titles (P1476)'}</span>
+                        </button>
+                      </li>
+                    </>
                   )}
 
                   <li>

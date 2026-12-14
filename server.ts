@@ -1,6 +1,5 @@
 
 import express from "express";
-import { createServer as createViteServer } from "vite";
 
 // Prevent server process termination on uncaught background errors
 process.on('uncaughtException', (err) => {
@@ -11,9 +10,9 @@ process.on('unhandledRejection', (reason) => {
 });
 import multer from "multer";
 import ffmpeg from "fluent-ffmpeg";
-import ffmpegPath from "@ffmpeg-installer/ffmpeg";
 import path from "path";
 import fs from "fs";
+import os from "os";
 import cors from "cors";
 import { fileURLToPath } from "url";
 import { createClient } from "@supabase/supabase-js";
@@ -27,11 +26,17 @@ import { createWikidataImportRouter } from "./server/wikidataImportRoutes.ts";
 import { createWikidataCatalogAuditRouter } from "./server/wikidataCatalogAuditRoutes.ts";
 import { createWikidataTitleRecoveryRouter } from "./server/wikidataTitleRecoveryRoutes.ts";
 import { createSocialMediaRouter } from "./server/socialMediaRoutes.ts";
+import {
+  WIKI_ADMIN_SESSION_COOKIE,
+  createSignedWikiAdminToken,
+  getSignedWikiAdminFromReq,
+  getWikiOAuthSessionFromReq as getWikiOAuthOrHeaderSession,
+  normalizeWikiUsername,
+  verifyWikimediaAccessToken,
+} from "./server/adminAuth.ts";
 
 import { GoogleAuth } from "google-auth-library";
 import { google } from "googleapis";
-
-ffmpeg.setFfmpegPath(ffmpegPath.path);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -243,7 +248,17 @@ const editWikidataWithOAuth = async (params: {
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
+
+  try {
+    const ffmpegInstaller = await import("@ffmpeg-installer/ffmpeg");
+    const resolvedFfmpegPath = ffmpegInstaller.default?.path || (ffmpegInstaller as any).path;
+    if (resolvedFfmpegPath) {
+      ffmpeg.setFfmpegPath(resolvedFfmpegPath);
+    }
+  } catch (ffmpegErr: any) {
+    console.warn("[FFmpeg] Não foi possível carregar @ffmpeg-installer/ffmpeg; usando binário do sistema se disponível.", ffmpegErr?.message || ffmpegErr);
+  }
 
   app.use(cors());
   app.use(express.json({ limit: "10mb" }));
@@ -257,8 +272,14 @@ async function startServer() {
   app.use("/api/social-media", createSocialMediaRouter());
 
   // Native FFmpeg conversion endpoint used by the ClassicFlix Convert page.
-  const classicflixConvertDir = path.join(process.cwd(), "tmp", "classicflix-convert");
-  fs.mkdirSync(classicflixConvertDir, { recursive: true });
+  let classicflixConvertDir = path.join(os.tmpdir(), "classicflix-convert");
+  try {
+    const localConvertDir = path.join(process.cwd(), "tmp", "classicflix-convert");
+    fs.mkdirSync(localConvertDir, { recursive: true });
+    classicflixConvertDir = localConvertDir;
+  } catch {
+    fs.mkdirSync(classicflixConvertDir, { recursive: true });
+  }
   const classicflixConvertUpload = multer({
     dest: classicflixConvertDir,
     limits: { fileSize: 1024 * 1024 * 1024 }
@@ -400,8 +421,9 @@ async function startServer() {
     if (!query || query.length > 12000) {
       return res.status(400).json({ error: 'Consulta SPARQL inválida ou muito longa.' });
     }
-    try {
-      const response = await fetch('https://query.wikidata.org/sparql', {
+
+    const executeUpstream = async () => {
+      return fetch('https://query.wikidata.org/sparql', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
@@ -409,12 +431,26 @@ async function startServer() {
           'User-Agent': 'ClassicFlix/1.0 (https://classicflix.app; mailto:liclopes@gmail.com)',
         },
         body: new URLSearchParams({ query, format: 'json' }).toString(),
-        signal: AbortSignal.timeout(45000),
+        signal: AbortSignal.timeout(55000),
       });
+    };
+
+    try {
+      let response: globalThis.Response;
+      try {
+        response = await executeUpstream();
+      } catch (firstError: any) {
+        const isFirstTimeout = firstError?.name === 'TimeoutError' || firstError?.name === 'AbortError';
+        if (!isFirstTimeout) throw firstError;
+        // Brief pause before a single retry on transient Wikidata timeout
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        response = await executeUpstream();
+      }
+
       const text = await response.text();
       if (!response.ok) {
         const snippet = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
-        return res.status(response.status === 429 ? 429 : 502).json({
+        return res.status(response.status === 429 ? 429 : response.status === 504 ? 504 : 502).json({
           error: `Wikidata SPARQL respondeu HTTP ${response.status}${snippet ? `: ${snippet}` : ''}`,
         });
       }
@@ -422,7 +458,11 @@ async function startServer() {
       return res.json(data);
     } catch (error: any) {
       const isTimeout = error?.name === 'TimeoutError' || error?.name === 'AbortError';
-      console.error('[Wikidata SPARQL Proxy] Error:', error);
+      if (isTimeout) {
+        console.warn('[Wikidata SPARQL Proxy] Tempo limite excedido ao consultar o Wikidata SPARQL.');
+      } else {
+        console.warn('[Wikidata SPARQL Proxy] Falha na consulta:', error?.message || error);
+      }
       return res.status(isTimeout ? 504 : 502).json({
         error: isTimeout
           ? 'Tempo limite excedido ao consultar o Wikidata SPARQL.'
@@ -909,11 +949,14 @@ async function startServer() {
     limits: { fileSize: 500 * 1024 * 1024 } // 500MB limit
   });
 
-  // Ensure uploads, converted, and banner directories exist
-  if (!fs.existsSync("uploads")) fs.mkdirSync("uploads");
-  if (!fs.existsSync("converted")) fs.mkdirSync("converted");
-  if (!fs.existsSync("banner")) fs.mkdirSync("banner", { recursive: true });
-  if (!fs.existsSync("public/banner")) fs.mkdirSync("public/banner", { recursive: true });
+  // Ensure uploads, converted, and banner directories exist without crashing read-only filesystems
+  for (const dir of ["uploads", "converted", "banner", "public/banner"]) {
+    try {
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    } catch (dirErr: any) {
+      console.warn(`[Startup] Não foi possível criar diretório ${dir}:`, dirErr?.message || dirErr);
+    }
+  }
 
   // Serve static banner directory
   app.use("/banner", express.static(path.join(process.cwd(), "banner")));
@@ -1041,34 +1084,282 @@ async function startServer() {
     }
   };
 
-  // Endpoint to inspect Wikimedia OAuth 2.0 configuration and HTTP-only session status
-  app.get("/api/auth/wikipedia/status", (req, res) => {
+  // Endpoint to inspect Wikimedia OAuth 2.0 configuration and HTTP-only / header session status
+  app.get("/api/auth/wikipedia/status", async (req, res) => {
     const hasClientId = Boolean(process.env.WIKIPEDIA_CLIENT_ID);
     const hasClientSecret = Boolean(process.env.WIKIPEDIA_CLIENT_SECRET);
-    const session = getWikiSessionCookie(req);
+    const cookieSession = getWikiSessionCookie(req);
+    const headerOrCookieSession = getWikiOAuthOrHeaderSession(req);
+    const signedAdmin = getSignedWikiAdminFromReq(req);
     const { devCallbackUrl, sharedCallbackUrl } = getWikiCallbackUrls(req);
+
+    let authenticated = Boolean(cookieSession?.accessToken || signedAdmin?.username);
+    let username: string | null = cookieSession?.username || signedAdmin?.username || null;
+    let authMethod: "oauth" | "bot_password" | null = cookieSession?.accessToken
+      ? "oauth"
+      : signedAdmin?.username
+        ? "bot_password"
+        : null;
+
+    if (!authenticated && headerOrCookieSession?.accessToken) {
+      try {
+        const verified = await verifyWikimediaAccessToken(
+          headerOrCookieSession.accessToken,
+          headerOrCookieSession.expiresAt
+        );
+        if (verified && !verified.blocked) {
+          authenticated = true;
+          username = verified.username;
+          authMethod = "oauth";
+        }
+      } catch {
+        // ignore invalid/expired header token in status check
+      }
+    }
 
     res.json({
       configured: hasClientId && hasClientSecret,
       hasClientId,
       hasClientSecret,
-      authenticated: Boolean(session?.accessToken),
-      username: session?.username || null,
+      authenticated,
+      username,
+      authMethod,
       setupUrl: "https://meta.wikimedia.org/wiki/Special:OAuthConsumerRegistration/propose",
       devCallbackUrl,
       sharedCallbackUrl
     });
   });
 
-  // Endpoint to clear Wikimedia OAuth cookie session
+  // Endpoint to clear Wikimedia OAuth & BotPassword session cookies
   app.post("/api/auth/wikipedia/logout", (_req, res) => {
-    res.clearCookie(WIKI_OAUTH_COOKIE, {
+    const cookieOpts = {
       httpOnly: true,
       secure: true,
-      sameSite: 'none',
+      sameSite: 'none' as const,
       path: '/'
-    });
+    };
+    res.clearCookie(WIKI_OAUTH_COOKIE, cookieOpts);
+    res.clearCookie(WIKI_ADMIN_SESSION_COOKIE, cookieOpts);
     res.json({ success: true });
+  });
+
+  // Direct login using a real Wikimedia OAuth 2.0 Access Token (works even when consumer secrets aren't set)
+  app.post("/api/auth/wikipedia/token-login", async (req, res) => {
+    const rawToken = typeof req.body?.accessToken === "string" ? req.body.accessToken.trim() : "";
+    if (!rawToken || rawToken.length < 16) {
+      return res.status(400).json({ success: false, error: "Informe um Access Token OAuth 2.0 válido da Wikimedia." });
+    }
+    try {
+      const profile = await verifyWikimediaAccessToken(rawToken);
+      if (!profile) {
+        return res.status(401).json({
+          success: false,
+          error: "Access Token OAuth inválido ou expirado segundo a API da Wikimedia.",
+        });
+      }
+      if (profile.blocked) {
+        return res.status(403).json({
+          success: false,
+          error: "Esta conta Wikimedia encontra-se bloqueada.",
+        });
+      }
+
+      const wikiUsername = profile.username;
+      const cleanIdPart = normalizeWikiUsername(wikiUsername).replace(/[^a-z0-9]/g, "_") || "user";
+      const wikiId = `wiki_${profile.sub || cleanIdPart}`;
+      const expiresInMs = 14400 * 1000;
+
+      const cookiePayload: WikiOAuthCookieSession = {
+        accessToken: rawToken,
+        username: wikiUsername,
+        expiresAt: Date.now() + expiresInMs,
+      };
+      res.cookie(
+        WIKI_OAUTH_COOKIE,
+        Buffer.from(JSON.stringify(cookiePayload)).toString("base64url"),
+        {
+          httpOnly: true,
+          secure: true,
+          sameSite: "none",
+          path: "/",
+          maxAge: expiresInMs,
+        }
+      );
+
+      const user = {
+        id: wikiId,
+        userid: wikiId,
+        email: profile.email,
+        displayName: wikiUsername,
+        photoURL: "https://upload.wikimedia.org/wikipedia/commons/6/63/Wikipedia-logo-en-big.png",
+        provider: "wikipedia",
+        authMethod: "oauth_token",
+        accessToken: rawToken,
+        user_metadata: {
+          full_name: wikiUsername,
+          avatar_url: "https://upload.wikimedia.org/wikipedia/commons/6/63/Wikipedia-logo-en-big.png",
+          wiki_username: wikiUsername,
+          wiki_sub: profile.sub,
+          edit_count: profile.editcount,
+          registered: profile.registered,
+          groups: profile.groups,
+        },
+      };
+
+      return res.json({ success: true, user });
+    } catch (err: any) {
+      console.error("Erro ao validar token OAuth Wikimedia:", err);
+      return res.status(502).json({
+        success: false,
+        error: err?.message || "Falha ao consultar o perfil OAuth na Wikimedia.",
+      });
+    }
+  });
+
+  // Real Wikimedia credential login via Special:BotPasswords (verified against wikidata.org action=login)
+  app.post("/api/auth/wikipedia/bot-login", async (req, res) => {
+    const rawUsername = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    if (!rawUsername || !password) {
+      return res.status(400).json({
+        success: false,
+        error: "Informe o usuário BotPassword (ex: Elilopes@bot) e a senha gerada na Wikimedia.",
+      });
+    }
+    if (!rawUsername.includes("@")) {
+      return res.status(400).json({
+        success: false,
+        error: "Para login por BotPassword, use o formato Usuario@NomeDoBot (criado em Special:BotPasswords).",
+      });
+    }
+
+    const extractCookiesFromRes = (response: globalThis.Response): string => {
+      const anyHeaders = response.headers as any;
+      const rawList: string[] =
+        typeof anyHeaders.getSetCookie === "function"
+          ? anyHeaders.getSetCookie()
+          : response.headers.get("set-cookie")
+            ? [response.headers.get("set-cookie") as string]
+            : [];
+      return rawList
+        .map((c) => c.split(";")[0]?.trim())
+        .filter(Boolean)
+        .join("; ");
+    };
+
+    try {
+      const tokenRes = await fetch(
+        "https://www.wikidata.org/w/api.php?action=query&meta=tokens&type=login&format=json",
+        {
+          headers: { "User-Agent": "ClassicFlix/1.0 (https://classicflix.app; mailto:liclopes@gmail.com)" },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      const cookieJar1 = extractCookiesFromRes(tokenRes);
+      const tokenJson = (await tokenRes.json().catch(() => ({}))) as any;
+      const loginToken = tokenJson?.query?.tokens?.logintoken;
+      if (!tokenRes.ok || !loginToken) {
+        throw new Error("Não foi possível obter o token de login da Wikimedia.");
+      }
+
+      const loginBody = new URLSearchParams({
+        action: "login",
+        lgname: rawUsername,
+        lgpassword: password,
+        lgtoken: loginToken,
+        format: "json",
+      });
+      const loginRes = await fetch("https://www.wikidata.org/w/api.php", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "User-Agent": "ClassicFlix/1.0 (https://classicflix.app; mailto:liclopes@gmail.com)",
+          ...(cookieJar1 ? { Cookie: cookieJar1 } : {}),
+        },
+        body: loginBody.toString(),
+        signal: AbortSignal.timeout(10000),
+      });
+      const cookieJar2 = extractCookiesFromRes(loginRes);
+      const combinedCookies = [cookieJar1, cookieJar2].filter(Boolean).join("; ");
+      const loginJson = (await loginRes.json().catch(() => ({}))) as any;
+
+      if (loginJson?.login?.result !== "Success") {
+        return res.status(401).json({
+          success: false,
+          error: loginJson?.login?.reason || "Credenciais BotPassword inválidas ou recusadas pela Wikimedia.",
+        });
+      }
+
+      const userRes = await fetch(
+        "https://www.wikidata.org/w/api.php?action=query&meta=userinfo&uiprop=editcount|registration|groups|blockinfo&format=json",
+        {
+          headers: {
+            "User-Agent": "ClassicFlix/1.0 (https://classicflix.app; mailto:liclopes@gmail.com)",
+            ...(combinedCookies ? { Cookie: combinedCookies } : {}),
+          },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      const userJson = (await userRes.json().catch(() => ({}))) as any;
+      const userInfo = userJson?.query?.userinfo;
+      const wikiUsername = String(userInfo?.name || loginJson?.login?.lgusername || "").trim();
+      if (!userInfo || userInfo.anon || !wikiUsername) {
+        return res.status(401).json({
+          success: false,
+          error: "A sessão BotPassword não retornou um usuário autenticado válido.",
+        });
+      }
+      if (userInfo.blockid) {
+        return res.status(403).json({
+          success: false,
+          error: "Esta conta Wikimedia encontra-se bloqueada.",
+        });
+      }
+
+      const email = `${normalizeWikiUsername(wikiUsername).replace(/[^a-z0-9]/g, "")}@wikipedia.org`;
+      const wikiId = `wiki_${normalizeWikiUsername(wikiUsername).replace(/[^a-z0-9]/g, "_")}`;
+      const ttlMs = 12 * 60 * 60 * 1000;
+      const adminSessionToken = createSignedWikiAdminToken({
+        username: wikiUsername,
+        email,
+        ttlMs,
+      });
+
+      res.cookie(WIKI_ADMIN_SESSION_COOKIE, adminSessionToken, {
+        httpOnly: true,
+        secure: true,
+        sameSite: "none",
+        path: "/",
+        maxAge: ttlMs,
+      });
+
+      const user = {
+        id: wikiId,
+        userid: wikiId,
+        email,
+        displayName: wikiUsername,
+        photoURL: "https://upload.wikimedia.org/wikipedia/commons/6/63/Wikipedia-logo-en-big.png",
+        provider: "wikipedia",
+        authMethod: "bot_password",
+        adminSessionToken,
+        user_metadata: {
+          full_name: wikiUsername,
+          avatar_url: "https://upload.wikimedia.org/wikipedia/commons/6/63/Wikipedia-logo-en-big.png",
+          wiki_username: wikiUsername,
+          edit_count: userInfo.editcount,
+          registered: userInfo.registration,
+          groups: userInfo.groups,
+        },
+      };
+
+      return res.json({ success: true, user });
+    } catch (err: any) {
+      console.error("Erro no login BotPassword Wikimedia:", err);
+      return res.status(502).json({
+        success: false,
+        error: err?.message || "Erro ao autenticar BotPassword na Wikimedia.",
+      });
+    }
   });
 
   // Endpoint to get Wikipedia authorization URL
@@ -1440,6 +1731,7 @@ async function startServer() {
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: {
         middlewareMode: true,

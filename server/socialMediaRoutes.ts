@@ -1,6 +1,5 @@
 import { Router } from "express";
 import ytSearch from "yt-search";
-import youtubedl from "youtube-dl-exec";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -82,6 +81,13 @@ export function createSocialMediaRouter() {
       }
 
       try {
+        let youtubedl: any;
+        try {
+          const mod = await import("youtube-dl-exec");
+          youtubedl = (mod as any).default || mod;
+        } catch {
+          throw new Error("Módulo youtube-dl-exec indisponível neste ambiente de servidor.");
+        }
         await youtubedl(mediaUrl, args, { timeout: 15 * 60 * 1000 });
         const files = await fs.promises.readdir(jobDir);
         const outputFile = files.map((name) => path.join(jobDir, name)).find((file) => {

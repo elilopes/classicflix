@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Download, Loader2, Pause, Play, ShieldCheck, Square, Trash2 } from "lucide-react";
-import { auth } from "../firebase";
+import { buildAdminRequestInit, hasClientAdminSession } from "../utils/adminAuth";
 import { deleteSupabaseMovies } from "../services/supabaseClient";
 import type { Movie } from "../types";
 
@@ -180,8 +180,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
   }), [results]);
 
   const runAudit = async (targetFilter = "all") => {
-    const user = auth.currentUser;
-    if (!user) { setError("Entre com a conta Google autorizada para executar a auditoria."); return; }
+    if (!hasClientAdminSession()) { setError("Entre com uma conta administradora autorizada para executar a auditoria."); return; }
     if (!candidates.length) { setError("O catálogo não possui registros para auditar."); return; }
 
     setIsRunning(true);
@@ -217,7 +216,6 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
       if (localOnlyFilter) {
         setStatusMessage("Auditoria de QIDs ausentes concluída. Registros sem identificador foram identificados no catálogo.");
       }
-      const token = candidatesToCheck.length ? await user.getIdToken() : "";
       let transientRetries = 0;
       for (let offset = 0; offset < candidatesToCheck.length; offset += 50) {
         while (pauseRef.current && !cancelRef.current) {
@@ -229,12 +227,13 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         activeRequestRef.current = batchController;
         let response: Response;
         try {
-          response = await fetch("/api/admin/wikidata-catalog-audit/batch", {
+          const reqInit = await buildAdminRequestInit({
             method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ qids: batch.map((item) => item.qid) }),
             signal: batchController.signal,
           });
+          response = await fetch("/api/admin/wikidata-catalog-audit/batch", reqInit);
         } finally {
           if (activeRequestRef.current === batchController) activeRequestRef.current = null;
         }
@@ -282,12 +281,13 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
           try {
             const syncController = new AbortController();
             activeRequestRef.current = syncController;
-            const syncResponse = await fetch("/api/admin/wikidata-catalog-audit/lost-films/sync", {
+            const syncReqInit = await buildAdminRequestInit({
               method: "POST",
-              headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+              headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ qids: lostFilmQids, auditFilter: targetFilter }),
               signal: syncController.signal,
             });
+            const syncResponse = await fetch("/api/admin/wikidata-catalog-audit/lost-films/sync", syncReqInit);
             if (activeRequestRef.current === syncController) activeRequestRef.current = null;
             const syncPayload = await syncResponse.json().catch(() => ({}));
             if (!syncResponse.ok) throw new Error(syncPayload.error || "Falha ao atualizar o tipo lost film no Supabase.");
@@ -345,9 +345,8 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
   };
 
   const handleDeleteRecord = async (qid: string) => {
-    const user = auth.currentUser;
-    if (!user) {
-      setError("Entre com a conta Google autorizada para excluir registros do catálogo.");
+    if (!hasClientAdminSession()) {
+      setError("Entre com uma conta administradora autorizada para excluir registros do catálogo.");
       return;
     }
 
@@ -355,11 +354,8 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     setError("");
     setStatusMessage("");
     try {
-      const token = await user.getIdToken();
-      const response = await fetch(`/api/admin/wikidata-catalog-audit/movies/${encodeURIComponent(qid)}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const reqInit = await buildAdminRequestInit({ method: "DELETE" });
+      const response = await fetch(`/api/admin/wikidata-catalog-audit/movies/${encodeURIComponent(qid)}`, reqInit);
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
         if (response.status === 503) {
@@ -381,9 +377,8 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
   };
 
   const handleBatchDelete = async (qids: string[]) => {
-    const user = auth.currentUser;
-    if (!user) {
-      setError("Entre com a conta Google autorizada para excluir registros do catálogo.");
+    if (!hasClientAdminSession()) {
+      setError("Entre com uma conta administradora autorizada para excluir registros do catálogo.");
       return;
     }
 
@@ -391,12 +386,12 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     setError("");
     setStatusMessage("");
     try {
-      const token = await user.getIdToken();
-      const response = await fetch("/api/admin/wikidata-catalog-audit/movies/batch-delete", {
+      const reqInit = await buildAdminRequestInit({
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ qids }),
       });
+      const response = await fetch("/api/admin/wikidata-catalog-audit/movies/batch-delete", reqInit);
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
         if (response.status === 503) {

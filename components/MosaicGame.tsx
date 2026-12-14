@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { X, CheckCircle, AlertCircle, Edit3, Save, RefreshCw, Puzzle, Info } from 'lucide-react';
 import { updateUserScore } from '../services/scoreService';
+import { isClassicFlixAdminUser } from '../utils/adminAuth';
 
 const MOVIE_LIST = [
   { id: 1, title: "O Nascimento de Uma Nação (1915)", object: "Capuz da Ku Klux Klan" },
@@ -46,7 +47,7 @@ export default function MosaicGame({ onClose, currentUser, onMoreInfo, onOpenLog
   const [revealedHints, setRevealedHints] = useState<Record<number, boolean>>({});
   const [saved, setSaved] = useState(false);
 
-  const isAdmin = currentUser?.email === 'liclopes@gmail.com';
+  const isAdmin = isClassicFlixAdminUser(currentUser);
 
   useEffect(() => {
     const saved = localStorage.getItem('mosaic_hotspots');

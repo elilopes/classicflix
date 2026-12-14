@@ -36,8 +36,15 @@ import { BestReviewsModal } from './components/BestReviewsModal';
 import { McpConnectedAppsModal } from './components/McpConnectedAppsModal';
 import { WikipediaAuthModal } from './components/WikipediaAuthModal';
 import { getWikipediaAuthUrl, saveWikipediaUser } from './services/wikipediaAuthService';
-import { connectGoogleDrive, getGoogleDriveAccessToken } from './firebase';
+import { auth, connectGoogleDrive, getGoogleDriveAccessToken } from './firebase';
 import { UserListsModal, UserListTab } from './components/UserListsModal';
+import {
+  ADMIN_AUTH_UPDATED_EVENT,
+  AdminTab,
+  getAdminActorLabel,
+  getStoredClassicFlixUser,
+  isClassicFlixAdminUser,
+} from './utils/adminAuth';
 
 const getCanonicalLanguage = (rawLang: string | undefined): string => {
     if (!rawLang || rawLang === 'null' || rawLang === 'undefined') return 'Unknown';
@@ -62,6 +69,7 @@ export default function App() {
   const [showTimelineModal, setShowTimelineModal] = useState(false);
   const [showLeaderboardModal, setShowLeaderboardModal] = useState(false);
   const [showAdminDeleteModal, setShowAdminDeleteModal] = useState(false);
+  const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('delete');
   const [showEmojiGame, setShowEmojiGame] = useState(false);
   const [showMosaicGame, setShowMosaicGame] = useState(false);
   const [showAdedonhaGame, setShowAdedonhaGame] = useState(false);
@@ -210,8 +218,28 @@ export default function App() {
       }
     };
 
+    const handleAdminAuthUpdated = () => {
+      if (auth.currentUser) {
+        setUser({
+          id: auth.currentUser.uid,
+          userid: auth.currentUser.uid,
+          email: auth.currentUser.email,
+          displayName: auth.currentUser.displayName || auth.currentUser.email?.split('@')[0],
+          photoURL: auth.currentUser.photoURL,
+          provider: 'google',
+        });
+      } else {
+        const stored = getStoredClassicFlixUser();
+        if (stored) setUser(stored);
+      }
+    };
+
     window.addEventListener('message', handleOAuthMessage);
-    return () => window.removeEventListener('message', handleOAuthMessage);
+    window.addEventListener(ADMIN_AUTH_UPDATED_EVENT, handleAdminAuthUpdated);
+    return () => {
+      window.removeEventListener('message', handleOAuthMessage);
+      window.removeEventListener(ADMIN_AUTH_UPDATED_EVENT, handleAdminAuthUpdated);
+    };
   }, []);
 
   const mostPopularMovies = useMemo(() => {
@@ -555,9 +583,10 @@ export default function App() {
         onOpenBestReviews={() => setShowBestReviewsModal(true)}
         onOpenAddMovie={() => setShowAddModal(true)}
         onOpenMcp={() => setShowMcpModal(true)}
-        onOpenAdmin={() => {
+        onOpenAdmin={(tab) => {
+          setAdminInitialTab(tab || 'delete');
           setShowAdminDeleteModal(true);
-          if (!getGoogleDriveAccessToken()) {
+          if (auth.currentUser && !getGoogleDriveAccessToken()) {
             void connectGoogleDrive().catch(() => {});
           }
         }}
@@ -613,10 +642,11 @@ export default function App() {
         />
       )}
 
-      {showAdminDeleteModal && user?.email === 'liclopes@gmail.com' && (
+      {showAdminDeleteModal && isClassicFlixAdminUser(user) && (
         <AdminDeleteModal 
           movies={databaseMovies} 
-          currentUserEmail={user.email} 
+          currentUserEmail={getAdminActorLabel(user)} 
+          initialTab={adminInitialTab}
           onClose={() => setShowAdminDeleteModal(false)} 
           onRefresh={refreshData} 
           language={appLanguage}

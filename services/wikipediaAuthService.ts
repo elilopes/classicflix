@@ -10,6 +10,7 @@ export interface WikipediaUser {
   displayName: string;
   photoURL?: string;
   provider: 'wikipedia';
+  authMethod?: 'oauth' | 'oauth_token' | 'bot_password' | 'quick_verify';
   user_metadata: {
     full_name: string;
     avatar_url: string;
@@ -20,6 +21,7 @@ export interface WikipediaUser {
     groups?: string[];
   };
   accessToken?: string;
+  adminSessionToken?: string;
   expiresIn?: number;
 }
 
@@ -42,6 +44,7 @@ export interface WikipediaOAuthStatus {
   hasClientSecret: boolean;
   authenticated: boolean;
   username: string | null;
+  authMethod?: 'oauth' | 'bot_password' | null;
   setupUrl?: string;
   devCallbackUrl?: string;
   sharedCallbackUrl?: string;
@@ -60,10 +63,29 @@ export const getWikipediaAuthUrl = async (): Promise<WikipediaAuthUrlResponse> =
 };
 
 /**
- * Check Wikimedia OAuth configuration & active cookie session status
+ * Check Wikimedia OAuth configuration & active cookie/header session status
  */
 export const getWikipediaOAuthStatus = async (): Promise<WikipediaOAuthStatus> => {
-  const response = await fetch('/api/auth/wikipedia/status');
+  const headers: Record<string, string> = {};
+  try {
+    const raw = localStorage.getItem('classicflix_user');
+    if (raw) {
+      const stored = JSON.parse(raw);
+      if (stored?.provider === 'wikipedia') {
+        if (typeof stored.accessToken === 'string' && stored.accessToken.trim()) {
+          headers.Authorization = `Wikimedia ${stored.accessToken.trim()}`;
+        } else if (typeof stored.adminSessionToken === 'string' && stored.adminSessionToken.trim()) {
+          headers.Authorization = `ClassicFlixAdmin ${stored.adminSessionToken.trim()}`;
+        }
+      }
+    }
+  } catch {
+    // ignore storage read error
+  }
+  const response = await fetch('/api/auth/wikipedia/status', {
+    headers,
+    credentials: 'same-origin',
+  });
   if (!response.ok) {
     throw new Error('Falha ao verificar status OAuth da Wikipedia');
   }
@@ -71,11 +93,48 @@ export const getWikipediaOAuthStatus = async (): Promise<WikipediaOAuthStatus> =
 };
 
 /**
+ * Authenticate with a real Wikimedia OAuth 2.0 Access Token (Owner-Only Consumer or Bearer Token)
+ */
+export const loginWithWikipediaToken = async (accessToken: string): Promise<WikipediaUser> => {
+  const response = await fetch('/api/auth/wikipedia/token-login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ accessToken }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.success || !result.user) {
+    throw new Error(result.error || 'Token OAuth da Wikimedia inválido ou expirado');
+  }
+  return result.user;
+};
+
+/**
+ * Authenticate with a real Wikimedia BotPassword (Usuario@NomeDoBot + Senha de Bot)
+ */
+export const loginWithWikipediaBotPassword = async (
+  username: string,
+  password: string
+): Promise<WikipediaUser> => {
+  const response = await fetch('/api/auth/wikipedia/bot-login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ username, password }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.success || !result.user) {
+    throw new Error(result.error || 'Falha ao autenticar BotPassword na Wikimedia');
+  }
+  return result.user;
+};
+
+/**
  * Clear Wikimedia OAuth server cookie session
  */
 export const logoutWikipediaOAuth = async (): Promise<void> => {
   try {
-    await fetch('/api/auth/wikipedia/logout', { method: 'POST' });
+    await fetch('/api/auth/wikipedia/logout', { method: 'POST', credentials: 'same-origin' });
   } catch (e) {
     console.warn('Erro ao limpar sessão OAuth da Wikipedia:', e);
   }
@@ -83,7 +142,7 @@ export const logoutWikipediaOAuth = async (): Promise<void> => {
 
 /**
  * Direct verification of Wikipedia username via public Wikimedia API
- * Allows immediate interactive validation
+ * Allows immediate interactive profile lookup (non-privileged)
  */
 export const verifyWikipediaUser = async (username: string): Promise<WikipediaUser> => {
   const response = await fetch('/api/auth/wikipedia/verify', {

@@ -1,17 +1,12 @@
 import express, { type Request, type Response, type NextFunction } from "express";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { verifyClassicFlixAdmin } from "./adminAuth.ts";
 
-const ADMIN_EMAIL = "liclopes@gmail.com";
 const JOB_KEY = "wikidata_descriptions_en";
 const WIKIDATA_BATCH_SIZE = 40;
 const MAX_ATTEMPTS = 5;
 const BATCH_DELAY_MS = 1200;
 const RETRY_DELAY_MS = 5000;
-
-// Firebase Web API keys are public client identifiers, not privileged credentials.
-// The fallback matches firebase-applet-config.json; deployments may override it.
-const FIREBASE_WEB_API_KEY =
-  process.env.FIREBASE_WEB_API_KEY || "AIzaSyBLtswBOdch7tmJ1yySKi-S0HG7j_ZkSP0";
 
 type QueueItem = { wikidataid: string; attempts: number };
 type JobCounts = {
@@ -39,37 +34,6 @@ const getAdminClient = (): SupabaseClient => {
   });
 };
 
-async function verifyFirebaseAdmin(req: Request, res: Response, next: NextFunction) {
-  const authorization = req.headers.authorization || "";
-  const tokenMatch = authorization.match(/^Bearer\s+(.+)$/i);
-  if (!tokenMatch) return res.status(401).json({ error: "Autenticação Firebase necessária." });
-
-  try {
-    const lookupResponse = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken: tokenMatch[1] }),
-        signal: AbortSignal.timeout(10000),
-      }
-    );
-    const lookup = await lookupResponse.json().catch(() => ({})) as any;
-    const firebaseUser = lookup?.users?.[0];
-
-    if (!lookupResponse.ok || !firebaseUser) {
-      return res.status(401).json({ error: "Token Firebase inválido ou expirado." });
-    }
-    if (firebaseUser.disabled === true || firebaseUser.emailVerified !== true ||
-        String(firebaseUser.email || "").toLowerCase() !== ADMIN_EMAIL) {
-      return res.status(403).json({ error: "Esta conta não tem permissão para executar a recuperação." });
-    }
-    return next();
-  } catch (error) {
-    console.error("[Wikidata descriptions] Firebase token verification failed:", error);
-    return res.status(503).json({ error: "Não foi possível validar a autenticação agora." });
-  }
-}
 
 function rateLimitAdmin(req: Request, res: Response, next: NextFunction) {
   const forwarded = req.headers["x-forwarded-for"];
@@ -304,7 +268,7 @@ function ensureWorker(client: SupabaseClient) {
 
 export function createWikidataDescriptionRouter() {
   const router = express.Router();
-  router.use(rateLimitAdmin, verifyFirebaseAdmin);
+  router.use(rateLimitAdmin, verifyClassicFlixAdmin);
 
   router.get("/status", async (_req, res) => {
     try {

@@ -1,10 +1,8 @@
 import express, { type Request, type Response, type NextFunction } from "express";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { verifyClassicFlixAdmin } from "./adminAuth.ts";
 
-const ADMIN_EMAIL = "liclopes@gmail.com";
 const DEFAULT_SUPABASE_URL = "https://rqtlqqmdldpsrtuviedy.supabase.co";
-const FIREBASE_WEB_API_KEY =
-  process.env.FIREBASE_WEB_API_KEY || "AIzaSyBLtswBOdch7tmJ1yySKi-S0HG7j_ZkSP0";
 const MAX_QIDS_PER_BATCH = 50;
 const requestWindows = new Map<string, { startedAt: number; count: number }>();
 
@@ -24,32 +22,6 @@ const getSupabaseAdminClient = (): SupabaseClient => {
 };
 
 
-async function verifyFirebaseAdmin(req: Request, res: Response, next: NextFunction) {
-  const match = (req.headers.authorization || "").match(/^Bearer\s+(.+)$/i);
-  if (!match) return res.status(401).json({ error: "Autenticação Firebase necessária." });
-  try {
-    const response = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken: match[1] }),
-        signal: AbortSignal.timeout(10000),
-      }
-    );
-    const payload = await response.json().catch(() => ({})) as any;
-    const user = payload?.users?.[0];
-    if (!response.ok || !user) return res.status(401).json({ error: "Token Firebase inválido ou expirado." });
-    if (user.disabled === true || user.emailVerified !== true ||
-        String(user.email || "").toLowerCase() !== ADMIN_EMAIL) {
-      return res.status(403).json({ error: "Conta sem permissão para auditar o catálogo." });
-    }
-    return next();
-  } catch (error) {
-    console.error("[Wikidata catalog audit] Firebase verification failed:", error);
-    return res.status(503).json({ error: "Não foi possível validar a autenticação agora." });
-  }
-}
 
 function rateLimit(req: Request, res: Response, next: NextFunction) {
   const forwarded = req.headers["x-forwarded-for"];
@@ -70,7 +42,7 @@ function rateLimit(req: Request, res: Response, next: NextFunction) {
 
 export const createWikidataCatalogAuditRouter = () => {
   const router = express.Router();
-  router.use(verifyFirebaseAdmin, rateLimit);
+  router.use(verifyClassicFlixAdmin, rateLimit);
 
   router.post("/lost-films/sync", async (req, res) => {
     if (req.body?.auditFilter !== "lost_film") {
