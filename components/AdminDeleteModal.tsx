@@ -29,6 +29,7 @@ import { deleteSupabaseMovies, getWikidataImportHistory } from '../services/supa
 import { WikidataImportReview } from './WikidataImportReview';
 import { WikidataCatalogAudit } from './WikidataCatalogAudit';
 import { WikidataTitleRecovery } from './WikidataTitleRecovery';
+import { VideoSourceAudit } from './VideoSourceAudit';
 import { translateWikidataMetadata } from '../services/translateService';
 import { auth } from '../firebase';
 import {
@@ -949,6 +950,19 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
                   <ShieldCheck size={15} className="flex-shrink-0" />
                   <span className="d-none d-md-inline">Auditoria Wikidata</span>
                   <span className="d-inline d-md-none">Auditoria</span>
+                </button>
+              </li>
+              <li className="nav-item">
+                <button
+                  type="button"
+                  title="Auditoria de fontes de vídeo"
+                  aria-label="Auditoria de fontes de vídeo"
+                  className={`nav-link border-0 rounded-top d-flex align-items-center gap-1 gap-md-2 ${activeTab === 'video_sources' ? 'bg-info text-dark fw-bold' : 'bg-dark text-white-50'}`}
+                  onClick={() => setActiveTab('video_sources')}
+                >
+                  <Video size={15} className="flex-shrink-0" />
+                  <span className="d-none d-md-inline">Fontes de vídeo</span>
+                  <span className="d-inline d-md-none">Vídeos</span>
                 </button>
               </li>
               <li className="nav-item">
@@ -2144,6 +2158,7 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
               </div>
             )}
             {activeTab === 'wikidata_audit' && <WikidataCatalogAudit movies={movies} onRefresh={onRefresh} />}
+            {activeTab === 'video_sources' && <VideoSourceAudit movies={movies} onRefresh={onRefresh} />}
             {activeTab === 'wikidata_titles' && <WikidataTitleRecovery onRefresh={onRefresh} />}
           </div>
 
