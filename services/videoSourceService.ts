@@ -20,8 +20,30 @@ const canonicalMovieSearchTitle = (movie: Movie): string => {
         .map(value => String(value || '').replace(/\s+/g, ' ').trim())
         .find(Boolean) || '';
     const year = Number(movie.year);
-    return [preferred, Number.isFinite(year) && year > 1800 ? String(Math.trunc(year)) : '']
-        .filter(Boolean).join(' ').trim();
+    const yearText = Number.isFinite(year) && year > 1800 ? String(Math.trunc(year)) : '';
+    if (yearText && new RegExp(`(?:^|\\\\s)${yearText}import { Movie } from '../types';
+import { getSupabase } from './bd';
+import { updateSupabaseMovie } from './supabaseClient';
+import { buildAdminRequestInit } from '../utils/adminAuth';
+
+const postVideoSourceAdmin = async (payload: Record<string, unknown>) => {
+    const init = await buildAdminRequestInit({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
+    const response = await fetch('/api/admin/video-sources', init);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data?.error || `Falha na operação administrativa (HTTP ${response.status}).`);
+    return data;
+};
+
+const canonicalMovieSearchTitle = (movie: Movie): string => {
+    const preferred = [movie.originalTitle, movie.titlePt, movie.title]
+        .map(value => String(value || '').replace(/\s+/g, ' ').trim())
+        .find(Boolean) || '';
+).test(preferred)) return preferred;
+    return [preferred, yearText].filter(Boolean).join(' ').trim();
 };
 
 export interface VideoSources {
