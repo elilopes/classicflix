@@ -1,0 +1,197 @@
+import React, { useMemo, useState } from 'react';
+import { CheckCircle2, ExternalLink, Loader2, Play, RefreshCw, Search, Video, X, Save } from 'lucide-react';
+import type { Movie } from '../types';
+import { findMovieVideoCandidates, saveSelectedMovieVideoSource, type VideoSourceCandidate } from '../services/videoSourceService';
+import { hasClientAdminSession } from '../utils/adminAuth';
+import { VideoPlayer } from './VideoPlayer';
+
+interface Props { movies: Movie[]; onRefresh?: () => void; }
+type CandidateMap = Record<string, VideoSourceCandidate[]>;
+type StatusMap = Record<string, string>;
+const sourceLabel: Record<VideoSourceCandidate['source'], string> = {
+  archive: 'Internet Archive', youtube: 'YouTube', vimeo: 'Vimeo', commons: 'Wikimedia Commons',
+};
+const keyFor = (movie: Movie) => movie.wikidataId || movie.id;
+
+export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
+  const [query, setQuery] = useState('');
+  const [onlyMissing, setOnlyMissing] = useState(true);
+  const [candidates, setCandidates] = useState<CandidateMap>({});
+  const [statuses, setStatuses] = useState<StatusMap>({});
+  const [searching, setSearching] = useState(false);
+  const [current, setCurrent] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [cancelRequested, setCancelRequested] = useState(false);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ movie: Movie; candidate: VideoSourceCandidate } | null>(null);
+  const [manualUrls, setManualUrls] = useState<Record<string, string>>({});
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const targets = useMemo(() => movies.filter(movie => {
+    const matchesQuery = !query || [movie.title, movie.originalTitle, movie.titlePt, movie.wikidataId]
+      .some(value => String(value || '').toLowerCase().includes(query.toLowerCase()));
+    return matchesQuery && (!onlyMissing || !movie.videoUrl);
+  }), [movies, query, onlyMissing]);
+
+  const searchOne = async (movie: Movie) => {
+    const key = keyFor(movie);
+    setError(''); setNotice(''); setStatuses(prev => ({ ...prev, [key]: 'Consultando Internet Archive, Commons, YouTube e identificadores Wikidata…' }));
+    try {
+      const found = await findMovieVideoCandidates(movie);
+      setCandidates(prev => ({ ...prev, [key]: found }));
+      setStatuses(prev => ({ ...prev, [key]: found.length ? `${found.length} fonte(s) encontrada(s). Nenhuma foi salva automaticamente.` : 'Nenhuma fonte reproduzível encontrada.' }));
+    } catch (err: any) {
+      setStatuses(prev => ({ ...prev, [key]: 'Falha na busca.' }));
+      setError(err?.message || `Falha ao pesquisar ${movie.title}.`);
+    }
+  };
+
+  const searchCatalog = async () => {
+    if (!hasClientAdminSession()) { setError('Entre com a conta administradora para pesquisar fontes de vídeo.'); return; }
+    if (!targets.length) { setNotice('Não há produções correspondentes aos filtros atuais.'); return; }
+    setSearching(true); setCancelRequested(false); setError(''); setNotice('');
+    setCurrent(0); setTotal(targets.length);
+    let foundCount = 0;
+    try {
+      for (const movie of targets) {
+        if (cancelRequested) break;
+        const key = keyFor(movie);
+        setStatuses(prev => ({ ...prev, [key]: 'Pesquisando…' }));
+        try {
+          const found = await findMovieVideoCandidates(movie);
+          setCandidates(prev => ({ ...prev, [key]: found }));
+          setStatuses(prev => ({ ...prev, [key]: found.length ? `${found.length} fonte(s) candidata(s)` : 'Nenhuma fonte encontrada' }));
+          if (found.length) foundCount++;
+        } catch {
+          setStatuses(prev => ({ ...prev, [key]: 'Erro ao consultar fontes' }));
+        }
+        setCurrent(value => value + 1);
+        await new Promise(resolve => window.setTimeout(resolve, 250));
+      }
+      setNotice(`Busca concluída. ${foundCount} produção(ões) com possíveis fontes. Revise e aprove cada link individualmente.`);
+    } finally {
+      setSearching(false); setCancelRequested(false);
+    }
+  };
+
+  const addManualCandidate = (movie: Movie) => {
+    const key = keyFor(movie);
+    const raw = String(manualUrls[key] || '').trim();
+    try {
+      const url = new URL(raw);
+      if (url.protocol !== 'https:') throw new Error('Use um link HTTPS.');
+      const host = url.hostname.toLowerCase();
+      let source: VideoSourceCandidate['source'] | null = null;
+      if (host === 'vimeo.com' || host === 'www.vimeo.com' || host === 'player.vimeo.com') source = 'vimeo';
+      else if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'youtu.be') source = 'youtube';
+      else if (host === 'archive.org' || host === 'www.archive.org') source = 'archive';
+      else if (host === 'commons.wikimedia.org' || host === 'upload.wikimedia.org') source = 'commons';
+      else if (/\.(mp4|m4v|webm|ogv|ogg)(?:$|[?#])/i.test(url.pathname + url.search)) source = 'archive';
+      if (!source) throw new Error('Informe um link de vídeo de Archive, YouTube, Vimeo ou Wikimedia Commons.');
+      const candidate: VideoSourceCandidate = { source, url: url.toString(), title: 'Link informado pelo administrador', confidence: 1 };
+      setCandidates(prev => ({ ...prev, [key]: [...(prev[key] || []).filter(item => item.url !== candidate.url), candidate] }));
+      setManualUrls(prev => ({ ...prev, [key]: '' }));
+      setStatuses(prev => ({ ...prev, [key]: 'Link manual adicionado. Teste no player antes de salvar.' }));
+      setError('');
+    } catch (err: any) { setError(err?.message || 'Link inválido.'); }
+  };
+
+  const approveCandidate = async (movie: Movie, candidate: VideoSourceCandidate) => {
+    if (!hasClientAdminSession()) { setError('Sessão administrativa não autorizada.'); return; }
+    const key = keyFor(movie);
+    setSavingKey(key); setError(''); setNotice('');
+    try {
+      await saveSelectedMovieVideoSource(movie, candidate);
+      setNotice(`Fonte ${sourceLabel[candidate.source]} salva para “${movie.title}”.`);
+      setStatuses(prev => ({ ...prev, [key]: 'Link aprovado e salvo no Supabase.' }));
+      onRefresh?.();
+    } catch (err: any) { setError(err?.message || 'Não foi possível salvar o link no Supabase.'); }
+    finally { setSavingKey(null); }
+  };
+
+  return (
+    <div className="d-flex flex-column gap-3">
+      <div className="card bg-black border-secondary p-3">
+        <div className="d-flex align-items-center gap-2 mb-2">
+          <Video className="text-info" size={20} />
+          <h5 className="mb-0 text-white">Auditoria de fontes de vídeo</h5>
+        </div>
+        <p className="small text-secondary mb-3">
+          Pesquisa arquivos reproduzíveis (MP4, M4V, WebM, OGV e OGG) e links de player no Internet Archive, YouTube, Vimeo e Wikimedia Commons.
+          Os resultados são apenas candidatos: o administrador precisa testar e selecionar um link antes de gravá-lo no catálogo.
+        </p>
+        <div className="d-flex flex-wrap gap-2 align-items-center">
+          <input className="form-control form-control-sm bg-dark text-white border-secondary" style={{ maxWidth: 320 }} value={query} onChange={e => setQuery(e.target.value)} placeholder="Pesquisar título ou QID…" />
+          <label className="form-check-label small text-secondary d-flex align-items-center gap-2">
+            <input className="form-check-input" type="checkbox" checked={onlyMissing} onChange={e => setOnlyMissing(e.target.checked)} />
+            Somente produções sem vídeo cadastrado
+          </label>
+          <button type="button" className="btn btn-info btn-sm d-flex align-items-center gap-2" onClick={() => void searchCatalog()} disabled={searching}>
+            {searching ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
+            Pesquisar catálogo ({targets.length})
+          </button>
+          {searching && <button type="button" className="btn btn-outline-warning btn-sm" onClick={() => setCancelRequested(true)}>Cancelar após a produção atual</button>}
+        </div>
+        {searching && <div className="mt-3">
+          <div className="d-flex justify-content-between small text-secondary mb-1"><span>Progresso da busca</span><span>{current}/{total}</span></div>
+          <div className="progress" style={{ height: 7 }}><div className="progress-bar bg-info" style={{ width: `${total ? current / total * 100 : 0}%` }} /></div>
+        </div>}
+      </div>
+      {error && <div className="alert alert-danger py-2 small mb-0">{error}</div>}
+      {notice && <div className="alert alert-success py-2 small mb-0">{notice}</div>}
+      <div className="small text-secondary">Exibindo {targets.length} produção(ões). A busca não altera automaticamente o link atualmente cadastrado.</div>
+      <div className="d-flex flex-column gap-2" style={{ maxHeight: '58vh', overflowY: 'auto' }}>
+        {targets.map(movie => {
+          const key = keyFor(movie);
+          const found = candidates[key] || [];
+          return <div key={key} className="border border-secondary rounded p-3 bg-dark">
+            <div className="d-flex flex-wrap justify-content-between gap-2">
+              <div className="min-w-0">
+                <div className="fw-bold text-white">{movie.title}</div>
+                <div className="small text-secondary">{movie.year || 'Ano desconhecido'} · {movie.wikidataId || movie.id}</div>
+                {movie.videoUrl && <div className="small text-success text-break mt-1">Vídeo atual: {movie.videoUrl}</div>}
+                {statuses[key] && <div className="small text-info mt-1">{statuses[key]}</div>}
+              </div>
+              <button type="button" className="btn btn-outline-info btn-sm align-self-start" disabled={searching} onClick={() => void searchOne(movie)}>
+                <RefreshCw size={14} className="me-1" /> Buscar novamente
+              </button>
+            </div>
+            <div className="d-flex flex-wrap gap-2 mt-2">
+              <input className="form-control form-control-sm bg-black text-white border-secondary" style={{ minWidth: 240, maxWidth: 480 }} value={manualUrls[key] || ''} onChange={e => setManualUrls(prev => ({ ...prev, [key]: e.target.value }))} placeholder="Ou cole um link Vimeo / vídeo direto…" />
+              <button type="button" className="btn btn-outline-light btn-sm" onClick={() => addManualCandidate(movie)}>Adicionar link</button>
+            </div>
+            {found.length > 0 && <div className="d-flex flex-column gap-2 mt-3">
+              {found.map((candidate, index) => <div key={candidate.url} className="rounded border border-secondary p-2">
+                <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                  <div className="min-w-0">
+                    <span className="badge bg-secondary me-2">{sourceLabel[candidate.source]}</span>
+                    <span className="small text-white">{candidate.title}</span>
+                    <div className="small text-secondary text-break mt-1">{candidate.url}</div>
+                    {candidate.pageUrl && <a href={candidate.pageUrl} target="_blank" rel="noreferrer" className="small text-info">Página de origem <ExternalLink size={11} /></a>}
+                  </div>
+                  <div className="d-flex flex-wrap gap-1">
+                    <button type="button" className="btn btn-sm btn-outline-info" onClick={() => setPreview({ movie, candidate })}><Play size={13} className="me-1" /> Testar no player</button>
+                    <button type="button" className="btn btn-sm btn-success" disabled={savingKey === key} onClick={() => void approveCandidate(movie, candidate)}>
+                      {savingKey === key ? <Loader2 size={13} className="animate-spin" /> : <><CheckCircle2 size={13} className="me-1" /> Selecionar e salvar</>}
+                    </button>
+                  </div>
+                </div>
+              </div>)}
+            </div>}
+          </div>;
+        })}
+        {targets.length === 0 && <div className="text-center text-secondary py-4">Nenhuma produção encontrada para os filtros atuais.</div>}
+      </div>
+      {preview && <VideoPlayer
+        src={preview.candidate.url}
+        poster={preview.movie.posterUrl || ''}
+        title={`${preview.movie.title} · ${sourceLabel[preview.candidate.source]}`}
+        id={preview.movie.id}
+        wikidataId={preview.movie.wikidataId}
+        onClose={() => setPreview(null)}
+        isUserLoggedIn={false}
+      />}
+    </div>
+  );
+};
