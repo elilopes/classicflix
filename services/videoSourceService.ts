@@ -389,6 +389,7 @@ const persistVideoSource = async (data: {
         }
     } catch (dbErr) {
         console.warn("Could not persist video source to Supabase:", dbErr);
+        throw dbErr;
     }
 };
 
