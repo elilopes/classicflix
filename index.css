@@ -254,3 +254,20 @@
     white-space: nowrap;
   }
 }
+
+
+@keyframes classicflixCatalogBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.25; }
+}
+
+.catalog-loading-message {
+  color: #ff3030;
+  animation: classicflixCatalogBlink 1s steps(2, start) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .catalog-loading-message {
+    animation: none;
+  }
+}
