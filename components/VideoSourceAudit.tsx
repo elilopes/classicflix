@@ -1,7 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ExternalLink, Loader2, Play, RefreshCw, Search, Video } from 'lucide-react';
 import type { Movie } from '../types';
-import { findMovieVideoCandidates, isNoMediaVideoUrl, markMovieAsNoMedia, saveSelectedMovieVideoSource, type VideoSourceCandidate } from '../services/videoSourceService';
+import { fetchSavedMovieVideoUrls, findMovieVideoCandidates, isNoMediaVideoUrl, markMovieAsNoMedia, saveSelectedMovieVideoSource, type VideoSourceCandidate } from '../services/videoSourceService';
 import { hasClientAdminSession } from '../utils/adminAuth';
 import { VideoPlayer } from './VideoPlayer';
 
@@ -25,6 +25,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
   const cancelRef = useRef(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [noMediaKeys, setNoMediaKeys] = useState<Record<string, boolean>>({});
+  const [savedVideoUrls, setSavedVideoUrls] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<{ movie: Movie; candidate: VideoSourceCandidate } | null>(null);
   const [manualUrls, setManualUrls] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
@@ -40,6 +41,21 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
     () => targets.slice(0, Math.max(1, Math.min(10000, Math.floor(verificationLimit) || 1))),
     [targets, verificationLimit]
   );
+
+  // The button state is based on the persisted Supabase value, not the local Movie object.
+  const selectedQidsKey = selectedTargets.map(movie => movie.wikidataId || '').filter(Boolean).join('|');
+  useEffect(() => {
+    let active = true;
+    const qids = selectedTargets.map(movie => movie.wikidataId || '').filter(Boolean);
+    if (!qids.length) {
+      setSavedVideoUrls({});
+      return () => { active = false; };
+    }
+    void fetchSavedMovieVideoUrls(qids)
+      .then(urls => { if (active) setSavedVideoUrls(urls); })
+      .catch(err => { if (active) setError(err?.message || 'Não foi possível verificar os links salvos no Supabase.'); });
+    return () => { active = false; };
+  }, [selectedQidsKey]);
 
   const searchOne = async (movie: Movie) => {
     if (isNoMediaVideoUrl(movie.videoUrl) || noMediaKeys[keyFor(movie)]) return;
@@ -134,8 +150,14 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
     setSavingKey(key); setError(''); setNotice('');
     try {
       await saveSelectedMovieVideoSource(movie, candidate);
+      // Re-read the row after the write so the UI only reports "Link salvo"
+      // when the database actually returns a non-empty videourl.
+      const persisted = await fetchSavedMovieVideoUrls([movie.wikidataId || '']);
+      const savedUrl = persisted[String(movie.wikidataId || '').trim().toUpperCase()];
+      if (!savedUrl) throw new Error('A gravação foi enviada, mas o Supabase ainda retorna videourl vazio para esta produção.');
+      setSavedVideoUrls(prev => ({ ...prev, [String(movie.wikidataId || '').trim().toUpperCase()]: savedUrl }));
       setNotice(`Fonte ${sourceLabel[candidate.source]} salva para “${movie.title}”.`);
-      setStatuses(prev => ({ ...prev, [key]: 'Link aprovado e salvo no Supabase.' }));
+      setStatuses(prev => ({ ...prev, [key]: 'Link aprovado e confirmado no Supabase.' }));
       onRefresh?.();
     } catch (err: any) { setError(err?.message || 'Não foi possível salvar o link no Supabase.'); }
     finally { setSavingKey(null); }
@@ -229,8 +251,8 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
                   </div>
                   <div className="d-flex flex-wrap gap-1">
                     <button type="button" className="btn btn-sm btn-outline-info" onClick={() => setPreview({ movie, candidate })}><Play size={13} className="me-1" /> Testar no player</button>
-                    <button type="button" className="btn btn-sm btn-success" disabled={savingKey === key} onClick={() => void approveCandidate(movie, candidate)}>
-                      {savingKey === key ? <Loader2 size={13} className="animate-spin" /> : <><CheckCircle2 size={13} className="me-1" /> Selecionar e salvar</>}
+                    <button type="button" className={`btn btn-sm ${savedVideoUrls[String(movie.wikidataId || '').trim().toUpperCase()] ? 'btn-outline-success' : 'btn-success'}`} disabled={savingKey === key || Boolean(savedVideoUrls[String(movie.wikidataId || '').trim().toUpperCase()])} onClick={() => void approveCandidate(movie, candidate)}>
+                      {savingKey === key ? <Loader2 size={13} className="animate-spin" /> : savedVideoUrls[String(movie.wikidataId || '').trim().toUpperCase()] ? <><CheckCircle2 size={13} className="me-1" /> Link salvo</> : <><CheckCircle2 size={13} className="me-1" /> Selecionar e salvar</>}
                     </button>
                   </div>
                 </div>
