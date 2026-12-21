@@ -196,6 +196,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
         wikidataId={preview.movie.wikidataId}
         onClose={() => setPreview(null)}
         isUserLoggedIn={false}
+        zIndex={1200}
       />}
     </div>
   );
