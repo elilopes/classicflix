@@ -354,7 +354,8 @@ const persistVideoSource = async (data: {
 
     try {
         const supabase = await getSupabase();
-        if (supabase) {
+        if (!supabase) throw new Error('Supabase indisponível. A fonte não foi salva.');
+        {
             // Update movies table
             if (movie.wikidataId) {
                 await updateSupabaseMovie(movie.wikidataId, {
@@ -370,7 +371,8 @@ const persistVideoSource = async (data: {
                 if (archiveId) identifierPatch.archiveid = archiveId;
                 if (commons) identifierPatch.commons = commons;
                 if (youtube) identifierPatch.youtube = youtube;
-                await supabase.from('identifiers').upsert(identifierPatch, { onConflict: 'wikidataid' });
+                const { error: identifiersError } = await supabase.from('identifiers').upsert(identifierPatch, { onConflict: 'wikidataid' });
+                if (identifiersError) throw identifiersError;
             } else if (movie.id) {
                 await supabase.from('movies').update({
                     videourl: directUrl
