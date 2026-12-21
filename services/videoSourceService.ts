@@ -232,6 +232,76 @@ const searchYouTubeByTitle = async (movie: Movie): Promise<string | null> => {
     return null;
 };
 
+export interface VideoSourceCandidate {
+    source: 'archive' | 'commons' | 'youtube' | 'vimeo';
+    url: string;
+    title: string;
+    pageUrl?: string;
+    archiveId?: string;
+    fileName?: string;
+    confidence: number;
+}
+
+/** Search only: this function never writes to Supabase. The administrator must approve a candidate. */
+export const findMovieVideoCandidates = async (movie: Movie): Promise<VideoSourceCandidate[]> => {
+    const candidates: VideoSourceCandidate[] = [];
+    const titles = [...new Set([movie.originalTitle, movie.title, movie.titlePt].filter(Boolean) as string[])];
+    const existingUrl = String(movie.videoUrl || '').trim();
+    if (/vimeo\.com\/(?:video\/)?\d+/i.test(existingUrl)) {
+        candidates.push({ source: 'vimeo', url: existingUrl, title: 'Link Vimeo já cadastrado', confidence: 1 });
+    }
+    let archiveId = movie.identifiers?.archiveId || existingUrl.match(/archive\.org\/(?:details|download)\/([^/?#]+)/i)?.[1];
+    let imdbId = movie.identifiers?.imdbId;
+    let commonsUrl = movie.identifiers?.wikimediaCommons;
+    let youtubeId = extractYouTubeId(movie.identifiers?.youtubeId);
+    if (movie.wikidataId && (!archiveId || !imdbId || !commonsUrl || !youtubeId)) {
+        const ids = await fetchMovieIdentifiers(movie.wikidataId);
+        archiveId ||= ids.archiveId || undefined;
+        imdbId ||= ids.imdbId || undefined;
+        commonsUrl ||= ids.commonsVideo || undefined;
+        youtubeId ||= ids.youtubeId || undefined;
+    }
+    const jobs = await Promise.allSettled([
+        searchArchiveOrg({ title: movie.title, originalTitle: movie.originalTitle || movie.titlePt, year: movie.year, archiveId, imdbId }),
+        searchWikimediaCommons({ title: movie.title, originalTitle: movie.originalTitle || movie.titlePt, commonsUrl }),
+        youtubeId ? Promise.resolve(youtubeId) : searchYouTubeByTitle(movie),
+    ]);
+    const archive = jobs[0].status === 'fulfilled' ? jobs[0].value : null;
+    if (archive?.directUrl) candidates.push({
+        source: 'archive', url: archive.directUrl, title: archive.fileName || 'Vídeo do Internet Archive',
+        pageUrl: archive.archiveId ? `https://archive.org/details/${encodeURIComponent(archive.archiveId)}` : undefined,
+        archiveId: archive.archiveId || archiveId, fileName: archive.fileName || undefined, confidence: 0.9,
+    });
+    const commons = jobs[1].status === 'fulfilled' ? jobs[1].value : null;
+    if (commons?.directUrl) candidates.push({
+        source: 'commons', url: commons.directUrl, title: commons.fileName || 'Vídeo do Wikimedia Commons',
+        pageUrl: commons.pageUrl || undefined, fileName: commons.fileName || undefined, confidence: 0.88,
+    });
+    const foundYoutube = jobs[2].status === 'fulfilled' ? jobs[2].value : null;
+    if (foundYoutube) {
+        const url = `https://www.youtube.com/watch?v=${foundYoutube}`;
+        if (!candidates.some(candidate => candidate.url === url)) candidates.push({
+            source: 'youtube', url, title: 'Vídeo do YouTube', confidence: 0.75,
+        });
+    }
+    return candidates;
+};
+
+/** Persist only the exact URL explicitly selected by the administrator. */
+export const saveSelectedMovieVideoSource = async (movie: Movie, candidate: VideoSourceCandidate): Promise<void> => {
+    const parsed = new URL(candidate.url);
+    if (parsed.protocol !== 'https:') throw new Error('A fonte de vídeo precisa utilizar HTTPS.');
+    const allowed = ['archive.org', 'www.archive.org', 'commons.wikimedia.org', 'upload.wikimedia.org', 'youtube.com', 'www.youtube.com', 'youtu.be', 'vimeo.com', 'www.vimeo.com', 'player.vimeo.com'];
+    if (!allowed.includes(parsed.hostname.toLowerCase())) throw new Error('Domínio de vídeo não permitido.');
+    await persistVideoSource({
+        movie,
+        directUrl: candidate.url,
+        archiveId: candidate.archiveId,
+        commons: candidate.source === 'commons' ? candidate.url : undefined,
+        youtube: candidate.source === 'youtube' ? candidate.url : undefined,
+    });
+};
+
 export const findAndSaveMovieVideoSource = async (movie: Movie): Promise<SearchVideoResult> => {
     try {
         let archiveId=movie.identifiers?.archiveId || movie.videoUrl?.match(/archive\.org\/(?:details|download)\/([^/?#]+)/i)?.[1], imdbId=movie.identifiers?.imdbId;
