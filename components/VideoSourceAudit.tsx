@@ -43,7 +43,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
   const searchOne = async (movie: Movie) => {
     if (!hasClientAdminSession()) { setError('Entre com a conta administradora para pesquisar fontes de vídeo.'); return; }
     const key = keyFor(movie);
-    setError(''); setNotice(''); setStatuses(prev => ({ ...prev, [key]: 'Consultando Internet Archive, Commons, YouTube e identificadores Wikidata…' }));
+    setError(''); setNotice(''); setStatuses(prev => ({ ...prev, [key]: 'Verificando primeiro o Wikimedia Commons pelo QID do Wikidata…' }));
     try {
       const found = await findMovieVideoCandidates(movie);
       setCandidates(prev => ({ ...prev, [key]: found }));
@@ -128,8 +128,8 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
           <h5 className="mb-0 text-white">Auditoria de fontes de vídeo</h5>
         </div>
         <p className="small text-secondary mb-3">
-          Pesquisa arquivos reproduzíveis (MP4, M4V, WebM, OGV e OGG) e links de player no Internet Archive, YouTube, Vimeo e Wikimedia Commons.
-          Os resultados são apenas candidatos: o administrador precisa testar e selecionar um link antes de gravá-lo no catálogo. O Vimeo não oferece busca pública por título sem credencial de API; por isso, a aba permite abrir a busca oficial e adicionar manualmente o link encontrado.
+          Prioridade: localizar no Wikimedia Commons um arquivo de vídeo vinculado ao QID/Wikidata (propriedade P10) e validar o arquivo reproduzível. Somente quando não houver vídeo válido no Commons, a pesquisa tenta Internet Archive e YouTube. O Vimeo pode ser consultado pela busca oficial e incluído manualmente, pois a busca automática por título exige credencial de API.
+          Os resultados são candidatos: o administrador precisa testar e selecionar um link antes de gravá-lo no catálogo.
         </p>
         <div className="d-flex flex-wrap gap-2 align-items-center">
           <input className="form-control form-control-sm bg-dark text-white border-secondary" style={{ maxWidth: 320 }} value={query} onChange={e => setQuery(e.target.value)} placeholder="Pesquisar título ou QID…" />
