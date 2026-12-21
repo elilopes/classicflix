@@ -25,6 +25,7 @@ import { createWikidataDescriptionRouter } from "./server/wikidataDescriptionRou
 import { createWikidataImportRouter } from "./server/wikidataImportRoutes.ts";
 import { createWikidataCatalogAuditRouter } from "./server/wikidataCatalogAuditRoutes.ts";
 import { createWikidataTitleRecoveryRouter } from "./server/wikidataTitleRecoveryRoutes.ts";
+import { createVideoSourceRouter } from "./server/videoSourceRoutes.ts";
 import { createSocialMediaRouter } from "./server/socialMediaRoutes.ts";
 import {
   WIKI_ADMIN_SESSION_COOKIE,
@@ -269,6 +270,7 @@ async function startServer() {
   app.use("/api/admin/wikidata-import", createWikidataImportRouter());
   app.use("/api/admin/wikidata-catalog-audit", createWikidataCatalogAuditRouter());
   app.use("/api/admin/wikidata-title-recovery", createWikidataTitleRecoveryRouter());
+  app.use("/api/admin/video-sources", createVideoSourceRouter());
   app.use("/api/social-media", createSocialMediaRouter());
 
   // Native FFmpeg conversion endpoint used by the ClassicFlix Convert page.
