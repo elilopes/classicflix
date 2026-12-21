@@ -198,7 +198,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
                     <div className="small text-secondary text-break mt-1">{candidate.url}</div>
                     <div className="d-flex flex-wrap align-items-center gap-3 mt-1">
                       {candidate.pageUrl && <a href={candidate.pageUrl} target="_blank" rel="noreferrer" className="small text-info">Página de origem <ExternalLink size={11} /></a>}
-                      {movie.wikidataId && /^Q\\d+$/i.test(movie.wikidataId) && <a href={`https://www.wikidata.org/wiki/${encodeURIComponent(movie.wikidataId)}`} target="_blank" rel="noreferrer" className="small text-info">Página no Wikidata <ExternalLink size={11} /></a>}
+                      {movie.wikidataId && /^Q\d+$/i.test(movie.wikidataId) && <a href={`https://www.wikidata.org/wiki/${encodeURIComponent(movie.wikidataId)}`} target="_blank" rel="noreferrer" className="small text-info">Página no Wikidata <ExternalLink size={11} /></a>}
                     </div>
                   </div>
                   <div className="d-flex flex-wrap gap-1">
