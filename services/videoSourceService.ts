@@ -335,7 +335,7 @@ export const markMovieAsNoMedia = async (movie: Movie): Promise<void> => {
 
 /** Read the persisted video URLs for the selected QIDs from public.movies. */
 export const fetchSavedMovieVideoUrls = async (wikidataIds: string[]): Promise<Record<string, string>> => {
-    const qids = [...new Set(wikidataIds.map(id => String(id || '').trim().toUpperCase()).filter(id => /^Q[1-9]\\d*$/.test(id)))];
+    const qids = [...new Set(wikidataIds.map(id => String(id || '').trim().toUpperCase()).filter(id => /^Q[1-9]\d*$/.test(id)))];
     if (!qids.length) return {};
     const supabase = await getSupabase();
     if (!supabase) throw new Error('Supabase indisponível para verificar os links salvos.');
@@ -365,7 +365,7 @@ export const saveSelectedMovieVideoSource = async (movie: Movie, candidate: Vide
     const supabase = await getSupabase();
     if (!supabase) throw new Error('Supabase indisponível. A fonte não foi salva.');
     const qid = String(movie.wikidataId || '').trim().toUpperCase();
-    if (!/^Q[1-9]\\d*$/.test(qid)) throw new Error('QID inválido; não foi possível identificar a produção no Supabase.');
+    if (!/^Q[1-9]\d*$/.test(qid)) throw new Error('QID inválido; não foi possível identificar a produção no Supabase.');
 
     const { data, error } = await supabase
         .from('movies')
