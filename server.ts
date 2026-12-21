@@ -339,7 +339,7 @@ async function startServer() {
       if (!response.ok) return res.status(502).json({ error: "Não foi possível consultar a busca pública do Vimeo." });
       const html = await response.text();
       const ids = [...new Set([
-        ...Array.from(html.matchAll(/href=["']\/(\d{6,12})(?:[/?#]["'])/g), match => match[1]),
+        ...Array.from(html.matchAll(/href=["']\/(\d{6,12})(?:\/[^"']*)?["']/g), match => match[1]),
         ...Array.from(html.matchAll(/data-clip-id=["'](\d{6,12})["']/g), match => match[1]),
         ...Array.from(html.matchAll(/"clip_id"\s*:\s*"?(\d{6,12})"?/g), match => match[1]),
         ...Array.from(html.matchAll(/"uri"\s*:\s*"\/videos\/(\d{6,12})"/g), match => match[1]),
