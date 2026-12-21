@@ -352,16 +352,6 @@ const persistVideoSource = async (data: {
 }) => {
     const { movie, directUrl, archiveId, commons, youtube, imdbId, tmdbCompanyId, tmdbId } = data;
 
-    // Mutate movie object in place so the UI updates immediately
-    movie.videoUrl = directUrl;
-    if (!movie.identifiers) movie.identifiers = {};
-    if (archiveId) movie.identifiers.archiveId = archiveId;
-    if (imdbId) movie.identifiers.imdbId = imdbId;
-    if (tmdbCompanyId) movie.identifiers.tmdbCompanyId = tmdbCompanyId;
-    if (tmdbId) movie.identifiers.tmdbId = tmdbId;
-    if (commons) movie.identifiers.wikimediaCommons = commons;
-    if (youtube) movie.identifiers.youtubeId = extractYouTubeId(youtube) || movie.identifiers.youtubeId;
-
     try {
         const supabase = await getSupabase();
         if (supabase) {
@@ -391,6 +381,16 @@ const persistVideoSource = async (data: {
         console.warn("Could not persist video source to Supabase:", dbErr);
         throw dbErr;
     }
+
+    // Reflect the approved source in memory only after the database write succeeds.
+    movie.videoUrl = directUrl;
+    if (!movie.identifiers) movie.identifiers = {};
+    if (archiveId) movie.identifiers.archiveId = archiveId;
+    if (imdbId) movie.identifiers.imdbId = imdbId;
+    if (tmdbCompanyId) movie.identifiers.tmdbCompanyId = tmdbCompanyId;
+    if (tmdbId) movie.identifiers.tmdbId = tmdbId;
+    if (commons) movie.identifiers.wikimediaCommons = commons;
+    if (youtube) movie.identifiers.youtubeId = extractYouTubeId(youtube) || movie.identifiers.youtubeId;
 };
 
 /**
