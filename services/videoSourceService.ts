@@ -1,6 +1,28 @@
 import { Movie } from '../types';
 import { getSupabase } from './bd';
 import { updateSupabaseMovie } from './supabaseClient';
+import { buildAdminRequestInit } from '../utils/adminAuth';
+
+const postVideoSourceAdmin = async (payload: Record<string, unknown>) => {
+    const init = await buildAdminRequestInit({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
+    const response = await fetch('/api/admin/video-sources', init);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data?.error || `Falha na operação administrativa (HTTP ${response.status}).`);
+    return data;
+};
+
+const canonicalMovieSearchTitle = (movie: Movie): string => {
+    const preferred = [movie.originalTitle, movie.titlePt, movie.title]
+        .map(value => String(value || '').replace(/\s+/g, ' ').trim())
+        .find(Boolean) || '';
+    const year = Number(movie.year);
+    return [preferred, Number.isFinite(year) && year > 1800 ? String(Math.trunc(year)) : '']
+        .filter(Boolean).join(' ').trim();
+};
 
 export interface VideoSources {
     commons: string | null;
@@ -209,27 +231,38 @@ export const searchWikimediaCommons = async (options: {
  * and connects it to the movie.
  */
 const searchYouTubeByTitle = async (movie: Movie): Promise<string | null> => {
-    const titles = [...new Set([movie.originalTitle, movie.title, movie.titlePt].filter(Boolean) as string[])];
-    for (const title of titles) {
-        try {
-            const query = [title, movie.year || '', 'full movie'].filter(Boolean).join(' ');
-            const data = await fetchJson(`/api/video/youtube-search?q=${encodeURIComponent(query)}`);
-            const items = data.items || [];
-            const ranked = items.map((item: any) => ({
-                item,
-                score: similarity(item.title || '', titles),
-                duration: Number(item.durationSeconds || 0),
-            })).filter((x: any) => x.score >= 0.72 && x.duration >= 480 &&
-                !/trailer|teaser|review|reaction|soundtrack|interview|behind the scenes|clip|shorts/i.test(x.item.title || ''))
-              .sort((a: any, b: any) => b.score - a.score || b.duration - a.duration);
-            const id = ranked[0]?.item?.videoId;
-            if (id && /^[\w-]{11}$/.test(id)) return id;
-        } catch (error) {
-            // YouTube title search is optional; keep Archive and Commons available if the API key is absent.
-            console.info('YouTube title search unavailable:', error);
-        }
-    }
+    const title = canonicalMovieSearchTitle(movie);
+    if (!title) return null;
+    try {
+        const data = await fetchJson(`/api/video/youtube-search?q=${encodeURIComponent(title + ' full movie')}`);
+        const items = data.items || [];
+        const titles = [movie.originalTitle, movie.titlePt, movie.title].filter(Boolean) as string[];
+        const ranked = items.map((item: any) => ({
+            item, score: similarity(item.title || '', titles), duration: Number(item.durationSeconds || 0),
+        })).filter((x: any) => x.score >= 0.72 && x.duration >= 480 &&
+            !/trailer|teaser|review|reaction|soundtrack|interview|behind the scenes|clip|shorts/i.test(x.item.title || ''))
+          .sort((a: any, b: any) => b.score - a.score || b.duration - a.duration);
+        const id = ranked[0]?.item?.videoId;
+        if (id && /^[\w-]{11}$/.test(id)) return id;
+    } catch (error) { console.info('YouTube title search unavailable:', error); }
     return null;
+};
+
+const searchVimeoByTitle = async (movie: Movie): Promise<VideoSourceCandidate | null> => {
+    const title = canonicalMovieSearchTitle(movie);
+    if (!title) return null;
+    try {
+        const data = await fetchJson(`/api/video/vimeo-search?q=${encodeURIComponent(title)}`);
+        const items = Array.isArray(data.items) ? data.items : [];
+        const titles = [movie.originalTitle, movie.titlePt, movie.title].filter(Boolean) as string[];
+        const ranked = items.map((item: any) => ({ item, score: similarity(item.title || '', titles) }))
+            .filter((entry: any) => entry.item?.url && entry.score >= 0.62)
+            .sort((a: any, b: any) => b.score - a.score);
+        const best = ranked[0]?.item;
+        if (!best?.url) return null;
+        return { source: 'vimeo', url: best.url, title: best.title || 'Vídeo do Vimeo',
+            pageUrl: best.url, confidence: Math.min(0.85, Math.max(0.62, ranked[0].score)) };
+    } catch (error) { console.info('Vimeo title search unavailable:', error); return null; }
 };
 
 export interface VideoSourceCandidate {
@@ -301,16 +334,17 @@ export const findMovieVideoCandidates = async (movie: Movie): Promise<VideoSourc
         confidence: 0.9,
     });
 
-    const foundYoutube = youtubeId || await searchYouTubeByTitle(movie);
-    if (foundYoutube) {
-        const url = 'https://www.youtube.com/watch?v=' + foundYoutube;
-        if (!candidates.some(candidate => candidate.url === url)) candidates.push({
-            source: 'youtube', url, title: 'Vídeo do YouTube', confidence: 0.75,
-        });
-    }
-
-    // Vimeo title search requires an API token. Existing Vimeo links are kept
-    // above; the admin UI supports manual URL entry and the official search page.
+    // Automatic fallback only after Commons and Archive.org have no playable file.
+    if (candidates.length) return candidates;
+    const [youtubeResult, vimeoResult] = await Promise.all([
+        youtubeId ? Promise.resolve(youtubeId) : searchYouTubeByTitle(movie),
+        searchVimeoByTitle(movie),
+    ]);
+    if (youtubeResult) candidates.push({
+        source: 'youtube', url: 'https://www.youtube.com/watch?v=' + youtubeResult,
+        title: 'Vídeo do YouTube', confidence: 0.75,
+    });
+    if (vimeoResult && !candidates.some(candidate => candidate.url === vimeoResult.url)) candidates.push(vimeoResult);
     return candidates;
 };
 
@@ -321,33 +355,22 @@ export const isNoMediaVideoUrl = (value?: string | null): boolean =>
 
 /** Persist the explicit no-media decision without modifying other movie metadata. */
 export const markMovieAsNoMedia = async (movie: Movie): Promise<void> => {
-    const supabase = await getSupabase();
-    if (!supabase) throw new Error('Supabase indisponível. A marcação não foi salva.');
-    let query = supabase.from('movies').update({ videourl: NO_MEDIA_VIDEO_URL });
-    if (movie.wikidataId) query = query.eq('wikidataid', movie.wikidataId);
-    else if (movie.id) query = query.eq('id', movie.id);
-    else throw new Error('Produção sem identificador válido; não foi possível salvar a marcação.');
-    const { data, error } = await query.select('wikidataid').maybeSingle();
-    if (error) throw error;
-    if (!data) throw new Error('Nenhuma produção correspondente foi atualizada no Supabase.');
+    const qid = String(movie.wikidataId || '').trim().toUpperCase();
+    if (!/^Q[1-9]\d*$/.test(qid)) throw new Error('QID inválido; não foi possível identificar a produção.');
+    const result = await postVideoSourceAdmin({ action: 'no-media', wikidataId: qid });
+    if (!result?.success || result.videoUrl !== NO_MEDIA_VIDEO_URL) throw new Error('O backend não confirmou a marcação no-midia no Supabase.');
     movie.videoUrl = NO_MEDIA_VIDEO_URL;
 };
 
 /** Read the persisted video URLs for the selected QIDs from public.movies. */
 export const fetchSavedMovieVideoUrls = async (wikidataIds: string[]): Promise<Record<string, string>> => {
     const qids = [...new Set(wikidataIds.map(id => String(id || '').trim().toUpperCase()).filter(id => /^Q[1-9]\d*$/.test(id)))];
-    if (!qids.length) return {};
-    const supabase = await getSupabase();
-    if (!supabase) throw new Error('Supabase indisponível para verificar os links salvos.');
     const result: Record<string, string> = {};
-    // Keep requests bounded for large catalog selections.
     for (let offset = 0; offset < qids.length; offset += 500) {
-        const batch = qids.slice(offset, offset + 500);
-        const { data, error } = await supabase.from('movies').select('wikidataid, videourl').in('wikidataid', batch);
-        if (error) throw new Error(`Falha ao consultar videourl no Supabase: ${error.message}`);
-        for (const row of data || []) {
-            const qid = String(row.wikidataid || '').trim().toUpperCase();
-            const url = String(row.videourl || '').trim();
+        const payload = await postVideoSourceAdmin({ action: 'status', wikidataIds: qids.slice(offset, offset + 500) });
+        for (const item of payload.items || []) {
+            const qid = String(item.wikidataId || '').trim().toUpperCase();
+            const url = String(item.videoUrl || '').trim();
             if (qid && url) result[qid] = url;
         }
     }
@@ -356,31 +379,11 @@ export const fetchSavedMovieVideoUrls = async (wikidataIds: string[]): Promise<R
 
 /** Persist only the exact URL explicitly selected by the administrator. */
 export const saveSelectedMovieVideoSource = async (movie: Movie, candidate: VideoSourceCandidate): Promise<void> => {
-    const parsed = new URL(candidate.url);
-    if (parsed.protocol !== 'https:') throw new Error('A fonte de vídeo precisa utilizar HTTPS.');
-    const allowed = ['archive.org', 'www.archive.org', 'commons.wikimedia.org', 'upload.wikimedia.org', 'youtube.com', 'www.youtube.com', 'youtu.be', 'vimeo.com', 'www.vimeo.com', 'player.vimeo.com'];
-    if (!allowed.includes(parsed.hostname.toLowerCase())) throw new Error('Domínio de vídeo não permitido.');
-    // Write only movies.videourl. The previous generic movie updater also rewrote
-    // unrelated columns and did not verify that a row matched the QID.
-    const supabase = await getSupabase();
-    if (!supabase) throw new Error('Supabase indisponível. A fonte não foi salva.');
     const qid = String(movie.wikidataId || '').trim().toUpperCase();
-    if (!/^Q[1-9]\d*$/.test(qid)) throw new Error('QID inválido; não foi possível identificar a produção no Supabase.');
-
-    const { data, error } = await supabase
-        .from('movies')
-        .update({ videourl: candidate.url })
-        .ilike('wikidataid', qid)
-        .select('wikidataid, videourl')
-        .maybeSingle();
-
-    if (error) throw new Error(`Falha ao gravar videourl para ${qid}: ${error.message}`);
-    if (!data || String(data.videourl || '').trim() !== candidate.url) {
-        throw new Error(`O Supabase não confirmou a gravação de videourl para ${qid}. Verifique permissões de UPDATE/RLS e se o QID existe na tabela movies.`);
-    }
-
-    // Reflect the approved source in memory only after Supabase confirms it.
-    movie.videoUrl = data.videourl;
+    if (!/^Q[1-9]\d*$/.test(qid)) throw new Error('QID inválido; não foi possível identificar a produção.');
+    const result = await postVideoSourceAdmin({ action: 'save', wikidataId: qid, videoUrl: candidate.url });
+    if (!result?.success || String(result.videoUrl || '').trim() !== candidate.url) throw new Error(`O backend não confirmou videourl para ${qid}.`);
+    movie.videoUrl = result.videoUrl;
 };
 
 export const findAndSaveMovieVideoSource = async (movie: Movie): Promise<SearchVideoResult> => {
