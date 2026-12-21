@@ -325,6 +325,42 @@ async function startServer() {
     req.on("aborted", cleanup);
   });
 
+  // Public Vimeo fallback search. Search results are resolved through Vimeo's public oEmbed endpoint.
+  app.get("/api/video/vimeo-search", async (req, res) => {
+    const query = typeof req.query.q === "string" ? req.query.q.trim().replace(/\\s+/g, " ").slice(0, 160) : "";
+    if (query.length < 3) return res.status(400).json({ error: "Informe um título válido para pesquisar." });
+    try {
+      const searchUrl = new URL("https://vimeo.com/search");
+      searchUrl.searchParams.set("q", query);
+      const response = await fetch(searchUrl.toString(), {
+        headers: { "User-Agent": "Mozilla/5.0 (compatible; ClassicFlix/1.0)", "Accept": "text/html" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) return res.status(502).json({ error: "Não foi possível consultar a busca pública do Vimeo." });
+      const html = await response.text();
+      const ids = [...new Set([
+        ...Array.from(html.matchAll(/href=["']\\/(\\d{6,12})(?:[/?#]["'])/g), match => match[1]),
+        ...Array.from(html.matchAll(/data-clip-id=["'](\\d{6,12})["']/g), match => match[1]),
+        ...Array.from(html.matchAll(/"clip_id"\\s*:\\s*"(\\d{6,12})"/g), match => match[1]),
+      ])].slice(0, 12);
+      const items = await Promise.all(ids.map(async (id) => {
+        try {
+          const pageUrl = `https://vimeo.com/${id}`;
+          const oembedUrl = new URL("https://vimeo.com/api/oembed.json");
+          oembedUrl.searchParams.set("url", pageUrl);
+          const metaResponse = await fetch(oembedUrl.toString(), { signal: AbortSignal.timeout(8000) });
+          if (!metaResponse.ok) return null;
+          const meta: any = await metaResponse.json();
+          return { videoId: id, url: pageUrl, title: String(meta.title || "").trim() };
+        } catch { return null; }
+      }));
+      return res.json({ items: items.filter((item): item is NonNullable<typeof item> => Boolean(item?.title)) });
+    } catch (error: any) {
+      console.warn("[Vimeo search] Public fallback failed:", error?.message || error);
+      return res.status(502).json({ error: "Falha na pesquisa automática do Vimeo." });
+    }
+  });
+
   // YouTube Data API proxy: keeps the API key on the server and returns embeddable video files only.
   app.get("/api/video/youtube-search", async (req, res) => {
     const apiKey = process.env.YOUTUBE_API_KEY;
