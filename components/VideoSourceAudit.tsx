@@ -35,6 +35,11 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
     return matchesQuery && (!onlyMissing || !movie.videoUrl);
   }), [movies, query, onlyMissing]);
 
+  const selectedTargets = useMemo(
+    () => targets.slice(0, Math.max(1, Math.min(10000, Math.floor(verificationLimit) || 1))),
+    [targets, verificationLimit]
+  );
+
   const searchOne = async (movie: Movie) => {
     if (!hasClientAdminSession()) { setError('Entre com a conta administradora para pesquisar fontes de vídeo.'); return; }
     const key = keyFor(movie);
@@ -51,7 +56,6 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
 
   const searchCatalog = async () => {
     if (!hasClientAdminSession()) { setError('Entre com a conta administradora para pesquisar fontes de vídeo.'); return; }
-    const selectedTargets = targets.slice(0, Math.max(1, Math.min(10000, Math.floor(verificationLimit) || 1)));
     if (!selectedTargets.length) { setNotice('Não há produções correspondentes aos filtros atuais.'); return; }
     setSearching(true); cancelRef.current = false; setError(''); setNotice('');
     setCurrent(0); setTotal(selectedTargets.length);
@@ -76,7 +80,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
       }
       setNotice(cancelRef.current
         ? `Busca interrompida após ${scannedCount} produção(ões). ${foundCount} produção(ões) têm possíveis fontes; revise e aprove cada link individualmente.`
-        : `Busca concluída: ${scannedCount} de ${targets.length} produção(ões) verificadas (limite configurado: ${selectedTargets.length}). ${foundCount} produção(ões) com possíveis fontes. Revise e aprove cada link individualmente.`);
+        : `Busca concluída: ${scannedCount} de ${selectedTargets.length} produção(ões) selecionadas verificadas. ${foundCount} produção(ões) com possíveis fontes. Revise e aprove cada link individualmente.`);
     } finally {
       setSearching(false); cancelRef.current = false;
     }
@@ -162,9 +166,9 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
       </div>
       {error && <div className="alert alert-danger py-2 small mb-0">{error}</div>}
       {notice && <div className="alert alert-success py-2 small mb-0">{notice}</div>}
-      <div className="small text-secondary">Encontradas {targets.length} produção(ões) para os filtros. Serão verificadas até {Math.min(targets.length, verificationLimit)} por execução. A busca não altera automaticamente o link atualmente cadastrado.</div>
+      <div className="small text-secondary">Lista limitada às {selectedTargets.length} produção(ões) selecionadas para esta pesquisa (de {targets.length} correspondentes aos filtros). A busca não altera automaticamente o link atualmente cadastrado.</div>
       <div className="d-flex flex-column gap-2" style={{ maxHeight: '58vh', overflowY: 'auto' }}>
-        {targets.map(movie => {
+        {selectedTargets.map(movie => {
           const key = keyFor(movie);
           const found = candidates[key] || [];
           return <div key={key} className="border border-secondary rounded p-3 bg-dark">
@@ -204,7 +208,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
             </div>}
           </div>;
         })}
-        {targets.length === 0 && <div className="text-center text-secondary py-4">Nenhuma produção encontrada para os filtros atuais.</div>}
+        {selectedTargets.length === 0 && <div className="text-center text-secondary py-4">Nenhuma produção encontrada para os filtros atuais.</div>}
       </div>
       {preview && <VideoPlayer
         src={preview.candidate.url}
