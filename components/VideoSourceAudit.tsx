@@ -27,7 +27,6 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
   const [noMediaKeys, setNoMediaKeys] = useState<Record<string, boolean>>({});
   const [savedVideoUrls, setSavedVideoUrls] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<{ movie: Movie; candidate: VideoSourceCandidate } | null>(null);
-  const [manualUrls, setManualUrls] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -105,26 +104,6 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
     }
   };
 
-  const addManualCandidate = (movie: Movie) => {
-    const key = keyFor(movie);
-    const raw = String(manualUrls[key] || '').trim();
-    try {
-      const url = new URL(raw);
-      if (url.protocol !== 'https:') throw new Error('Use um link HTTPS.');
-      const host = url.hostname.toLowerCase();
-      let source: VideoSourceCandidate['source'] | null = null;
-      if (host === 'vimeo.com' || host === 'www.vimeo.com' || host === 'player.vimeo.com') source = 'vimeo';
-      else if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'youtu.be') source = 'youtube';
-      else if (host === 'archive.org' || host === 'www.archive.org') source = 'archive';
-      else if (host === 'commons.wikimedia.org' || host === 'upload.wikimedia.org') source = 'commons';
-      if (!source) throw new Error('Informe um link de vídeo de Archive, YouTube, Vimeo ou Wikimedia Commons.');
-      const candidate: VideoSourceCandidate = { source, url: url.toString(), title: 'Link informado pelo administrador', confidence: 1 };
-      setCandidates(prev => ({ ...prev, [key]: [...(prev[key] || []).filter(item => item.url !== candidate.url), candidate] }));
-      setManualUrls(prev => ({ ...prev, [key]: '' }));
-      setStatuses(prev => ({ ...prev, [key]: 'Link manual adicionado. Teste no player antes de salvar.' }));
-      setError('');
-    } catch (err: any) { setError(err?.message || 'Link inválido.'); }
-  };
 
   const markNoMedia = async (movie: Movie) => {
     if (!hasClientAdminSession()) { setError('Sessão administrativa não autorizada.'); return; }
@@ -171,7 +150,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
           <h5 className="mb-0 text-white">Auditoria de fontes de vídeo</h5>
         </div>
         <p className="small text-secondary mb-3">
-          Prioridade: localizar no Wikimedia Commons um arquivo de vídeo vinculado ao QID/Wikidata (propriedade P10) e validar o arquivo reproduzível. Somente quando não houver vídeo válido no Commons, a pesquisa tenta Internet Archive e YouTube. O Vimeo pode ser consultado pela busca oficial e incluído manualmente, pois a busca automática por título exige credencial de API.
+          Ordem automática: Wikimedia Commons (P10) → Internet Archive → YouTube e Vimeo. YouTube e Vimeo são consultados automaticamente somente quando Commons e Internet Archive não retornam arquivo reproduzível. Nenhum link é gravado sem aprovação do administrador.
           Os resultados são candidatos: o administrador precisa testar e selecionar um link antes de gravá-lo no catálogo.
         </p>
         <div className="d-flex flex-wrap gap-2 align-items-center">
@@ -231,11 +210,6 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
                   {savingKey === key ? <Loader2 size={13} className="animate-spin me-1" /> : null} No midia
                 </button>
               </div>
-            </div>
-            <div className="d-flex flex-wrap gap-2 mt-2">
-              <input className="form-control form-control-sm bg-black text-white border-secondary" style={{ minWidth: 240, maxWidth: 480 }} value={manualUrls[key] || ''} onChange={e => setManualUrls(prev => ({ ...prev, [key]: e.target.value }))} placeholder="Ou cole um link Vimeo / vídeo direto…" />
-              <button type="button" className="btn btn-outline-light btn-sm" onClick={() => addManualCandidate(movie)}>Adicionar link</button>
-              <a className="btn btn-outline-secondary btn-sm" href={`https://vimeo.com/search?q=${encodeURIComponent([movie.originalTitle, movie.title, movie.year].filter(Boolean).join(" "))}`} target="_blank" rel="noreferrer">Pesquisar no Vimeo <ExternalLink size={11} /></a>
             </div>
             {found.length > 0 && <div className="d-flex flex-column gap-2 mt-3">
               {found.map((candidate) => <div key={candidate.url} className="rounded border border-secondary p-2">
