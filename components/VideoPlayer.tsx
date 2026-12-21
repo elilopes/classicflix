@@ -22,10 +22,11 @@ interface VideoPlayerProps {
   onClose?: () => void;
   isUserLoggedIn?: boolean;
   p2pStream?: MediaStream; // New prop for P2P streaming
+  zIndex?: number;
 }
 
 export const VideoPlayer: React.FC<VideoPlayerProps> = ({ 
-  src, poster, title, id, wikidataId, initialTime = 0, subtitleUrl, onClose, isUserLoggedIn, p2pStream
+  src, poster, title, id, wikidataId, initialTime = 0, subtitleUrl, onClose, isUserLoggedIn, p2pStream, zIndex = 1070
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -316,7 +317,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   );
 
   return createPortal(
-      <div className="modal fade show d-block" style={{ backgroundColor: 'rgba(0,0,0,0.95)', zIndex: 1070 }}>
+      <div className="modal fade show d-block" style={{ backgroundColor: 'rgba(0,0,0,0.95)', zIndex }}>
          <div className="modal-dialog modal-xl modal-dialog-centered"> {renderContent()} </div>
       </div>,
       document.body
