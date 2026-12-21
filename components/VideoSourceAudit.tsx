@@ -54,6 +54,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
     setSearching(true); cancelRef.current = false; setError(''); setNotice('');
     setCurrent(0); setTotal(targets.length);
     let foundCount = 0;
+    let scannedCount = 0;
     try {
       for (const movie of targets) {
         if (cancelRef.current) break;
@@ -67,11 +68,12 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
         } catch {
           setStatuses(prev => ({ ...prev, [key]: 'Erro ao consultar fontes' }));
         }
+        scannedCount++;
         setCurrent(value => value + 1);
         await new Promise(resolve => window.setTimeout(resolve, 250));
       }
       setNotice(cancelRef.current
-        ? `Busca interrompida após ${current} produção(ões). ${foundCount} produção(ões) têm possíveis fontes; revise e aprove cada link individualmente.`
+        ? `Busca interrompida após ${scannedCount} produção(ões). ${foundCount} produção(ões) têm possíveis fontes; revise e aprove cada link individualmente.`
         : `Busca concluída. ${foundCount} produção(ões) com possíveis fontes. Revise e aprove cada link individualmente.`);
     } finally {
       setSearching(false); cancelRef.current = false;
