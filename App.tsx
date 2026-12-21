@@ -13,6 +13,7 @@ import autoTable from 'jspdf-autotable';
 import { movies as localMovies } from './movies';
 import { 
     fetchSupabaseMovies, 
+    fetchSupabaseMovieByWikidataId,
     getUserInteractions, 
     updateInteraction, 
     subscribeToAuthChanges, 
@@ -166,8 +167,11 @@ export default function App() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const refreshData = async () => {
-    setIsLoading(true);
+  const refreshData = async (options?: { silent?: boolean }) => {
+    const useSilent = Boolean(options?.silent) && databaseMovies.length > 0;
+    if (!useSilent) {
+      setIsLoading(true);
+    }
     try {
       const moviesFromDb = await fetchSupabaseMovies();
       setDatabaseMovies(moviesFromDb && moviesFromDb.length > 0 ? moviesFromDb : localMovies);
@@ -180,10 +184,37 @@ export default function App() {
       }
     } catch (e) {
       console.error("Refresh Error:", e);
-      setDatabaseMovies(localMovies);
+      if (!useSilent) {
+        setDatabaseMovies(localMovies);
+      }
     } finally {
-      setIsLoading(false);
+      if (!useSilent) {
+        setIsLoading(false);
+      }
     }
+  };
+
+  const refreshMovieByQid = async (wikidataId: string) => {
+    const cleanQid = String(wikidataId || '').trim().toUpperCase();
+    if (!cleanQid) return;
+    const updatedMovie = await fetchSupabaseMovieByWikidataId(cleanQid);
+    if (!updatedMovie) {
+      await refreshData({ silent: true });
+      return;
+    }
+    setDatabaseMovies((prev) => {
+      const idx = prev.findIndex(
+        (m) =>
+          (m.wikidataId && m.wikidataId.trim().toUpperCase() === cleanQid) ||
+          m.id === updatedMovie.id
+      );
+      if (idx >= 0) {
+        const next = prev.slice();
+        next[idx] = updatedMovie;
+        return next;
+      }
+      return [updatedMovie, ...prev];
+    });
   };
 
   useEffect(() => {
@@ -648,7 +679,8 @@ export default function App() {
           currentUserEmail={getAdminActorLabel(user)} 
           initialTab={adminInitialTab}
           onClose={() => setShowAdminDeleteModal(false)} 
-          onRefresh={refreshData} 
+          onRefresh={() => refreshData({ silent: true })} 
+          onRefreshMovie={refreshMovieByQid}
           language={appLanguage}
         />
       )}

@@ -1674,5 +1674,82 @@ export function createWikidataTitleRecoveryRouter() {
     }
   });
 
+  const handleBatchDeleteMovies = async (req: Request, res: Response) => {
+    try {
+      rememberOAuthSessionFromReq(req);
+      const client = getAdminClient();
+      const rawQids = Array.isArray(req.body?.qids) ? req.body.qids : [];
+      const qids = [
+        ...new Set(
+          rawQids
+            .map((v: unknown) => (typeof v === "string" ? v.trim().toUpperCase() : ""))
+            .filter((v: string) => /^Q[1-9]\d*$/.test(v))
+        ),
+      ];
+
+      if (!qids.length) {
+        return res.status(400).json({ error: "Nenhum QID válido informado para exclusão." });
+      }
+
+      let totalDeletedMovies = 0;
+      const deletedQidsSet = new Set<string>();
+      const chunkSize = 80;
+
+      for (let i = 0; i < qids.length; i += chunkSize) {
+        const chunk = qids.slice(i, i + chunkSize);
+
+        // Match movies case-insensitively (handles lowercase qids or whitespace)
+        const orFilter = chunk.map((qid) => `wikidataid.ilike.${qid}`).join(",");
+        const { data: matchedRows, error: findErr } = await client
+          .from("movies")
+          .select("id,wikidataid")
+          .or(orFilter);
+
+        if (findErr) throw findErr;
+
+        const movieIds = (matchedRows || []).map((r: any) => r.id).filter(Boolean);
+        for (const r of matchedRows || []) {
+          const norm = String(r?.wikidataid || "").trim().toUpperCase();
+          if (norm) deletedQidsSet.add(norm);
+        }
+
+        if (movieIds.length > 0) {
+          const { error: moviesErr, count: moviesCount } = await client
+            .from("movies")
+            .delete({ count: "exact" })
+            .in("id", movieIds);
+          if (moviesErr) throw moviesErr;
+          totalDeletedMovies += moviesCount ?? movieIds.length;
+        } else {
+          const { error: moviesErr, count: moviesCount } = await client
+            .from("movies")
+            .delete({ count: "exact" })
+            .in("wikidataid", chunk);
+          if (moviesErr) throw moviesErr;
+          totalDeletedMovies += moviesCount ?? 0;
+        }
+
+        const { error: queueErr } = await client
+          .from("wikidata_title_recovery_queue")
+          .delete()
+          .in("wikidataid", chunk);
+        if (queueErr) throw queueErr;
+      }
+
+      const effectiveCount = totalDeletedMovies || qids.length;
+      return res.json({
+        success: true,
+        deletedCount: totalDeletedMovies,
+        deletedQids: deletedQidsSet.size ? Array.from(deletedQidsSet) : qids,
+        message: `${effectiveCount} produção(ões) visual(is) excluída(s) com sucesso do Supabase.`,
+      });
+    } catch (error: any) {
+      return res.status(503).json({ error: error?.message || "Não foi possível excluir as produções selecionadas." });
+    }
+  };
+
+  router.post("/movies/batch-delete", handleBatchDeleteMovies);
+  router.delete("/movies", handleBatchDeleteMovies);
+
   return router;
 }

@@ -1736,6 +1736,9 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: false,
+        watch: {
+          ignored: ['**/banner/**', '**/public/banner/**', '**/uploads/**', '**/converted/**', '**/tmp/**'],
+        },
       },
       appType: "spa",
     });

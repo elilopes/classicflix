@@ -77,6 +77,7 @@ interface AdminDeleteModalProps {
   initialTab?: AdminTab;
   onClose: () => void;
   onRefresh: () => void;
+  onRefreshMovie?: (qid: string) => Promise<void> | void;
   language?: AppLanguage;
 }
 
@@ -88,6 +89,7 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
   initialTab = 'delete',
   onClose,
   onRefresh,
+  onRefreshMovie,
   language = 'pt',
 }) => {
   const t = APP_TRANSLATIONS[language] || APP_TRANSLATIONS['pt'];
@@ -178,7 +180,7 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
       window.removeEventListener(ADMIN_AUTH_UPDATED_EVENT, onAuthUpdated);
       window.removeEventListener('message', onOAuthMsg);
     };
-  }, [movies]);
+  }, []);
 
   const handleConnectWikiOAuth = async () => {
     setWikiAuthInlineError('');
@@ -2207,15 +2209,20 @@ export const AdminDeleteModal: React.FC<AdminDeleteModalProps> = ({
         onClose={() => setReviewingPdItem(null)}
         onPreparePoster={preparePosterForReview}
         onSaved={() => {
-          const wasExisting = movies.some((movie) => movie.wikidataId?.trim().toUpperCase() === reviewingPdItem.wikidataId.toUpperCase());
+          const savedQid = reviewingPdItem.wikidataId;
+          const wasExisting = movies.some((movie) => movie.wikidataId?.trim().toUpperCase() === savedQid.toUpperCase());
           setStatusMessage({
             type: 'success',
             text: wasExisting
-              ? `Metadados selecionados de ${reviewingPdItem.wikidataId} atualizados e registrados no histórico.`
-              : `Produção ${reviewingPdItem.wikidataId} importada e registrada no histórico.`,
+              ? `Metadados selecionados de ${savedQid} atualizados e registrados no histórico.`
+              : `Produção ${savedQid} importada e registrada no histórico.`,
           });
           setReviewingPdItem(null);
-          onRefresh();
+          if (onRefreshMovie) {
+            void onRefreshMovie(savedQid);
+          } else {
+            onRefresh();
+          }
         }}
       />
     )}

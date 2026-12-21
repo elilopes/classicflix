@@ -21,20 +21,118 @@ if (typeof window !== 'undefined') {
   }
 }
 
-// 2. Global Error Handler for crashes outside React
+// 2. Guard Performance.measure against non-fatal structured-clone / out-of-memory errors
+if (typeof window !== 'undefined' && window.performance && typeof window.performance.measure === 'function') {
+  const perfAny = window.performance as Performance & { __classicflixMeasurePatched?: boolean };
+  if (!perfAny.__classicflixMeasurePatched) {
+    const originalMeasure = window.performance.measure.bind(window.performance);
+    window.performance.measure = function (
+      measureName: string,
+      startOrMeasureOptions?: string | PerformanceMeasureOptions,
+      endMark?: string
+    ) {
+      try {
+        return originalMeasure(measureName, startOrMeasureOptions, endMark);
+      } catch (err: any) {
+        const errText = err?.message || String(err || '');
+        if (err?.name === 'DataCloneError' || /DataCloneError|cannot be cloned|out of memory/i.test(errText)) {
+          if (startOrMeasureOptions && typeof startOrMeasureOptions === 'object' && 'detail' in startOrMeasureOptions) {
+            try {
+              const { detail: _ignoredDetail, ...restOptions } = startOrMeasureOptions;
+              return originalMeasure(measureName, restOptions, endMark);
+            } catch {
+              return undefined as unknown as PerformanceMeasure;
+            }
+          }
+          return undefined as unknown as PerformanceMeasure;
+        }
+        throw err;
+      }
+    };
+    perfAny.__classicflixMeasurePatched = true;
+  }
+}
+
+function isNonFatalPerformanceMeasureError(rawText: string): boolean {
+  return /DataCloneError/i.test(rawText) && /measure/i.test(rawText) && /Performance/i.test(rawText);
+}
+
+function translateStartupErrorMessage(rawMessage: string): string {
+  const text = (rawMessage || '').trim();
+  if (!text) return 'Erro desconhecido durante a inicialização.';
+
+  if (isNonFatalPerformanceMeasureError(text) || (/DataCloneError/i.test(text) && /cannot be cloned|out of memory/i.test(text))) {
+    return 'Erro de clonagem de memória (DataCloneError): falha ao executar "measure" em "Performance" — os dados não puderam ser clonados por falta de memória.';
+  }
+  if (/Failed to fetch dynamically imported module|Importing a module script failed/i.test(text)) {
+    return 'Falha ao carregar um módulo da aplicação. Verifique sua conexão e recarregue a página.';
+  }
+  if (/ChunkLoadError|Loading chunk \d+ failed/i.test(text)) {
+    return 'Falha ao carregar parte dos arquivos da aplicação. Recarregue a página para atualizar.';
+  }
+  if (/out of memory/i.test(text)) {
+    return 'Memória insuficiente no navegador para processar esta operação.';
+  }
+  return text;
+}
+
+// 3. Global Error Handler for crashes outside React
 window.onerror = function(message, source, lineno, colno, error) {
+  const rawErrorText = error?.toString() || String(message || 'Erro desconhecido');
+
+  // Do not crash or wipe the UI on non-fatal Performance telemetry DataCloneError
+  if (isNonFatalPerformanceMeasureError(rawErrorText)) {
+    console.warn('Erro não fatal de telemetria (Performance.measure) ignorado:', rawErrorText);
+    return true;
+  }
+
+  console.error('Erro crítico de inicialização:', { message, source, lineno, colno, error });
+
   const root = document.getElementById('root');
   if (root) {
-    root.innerHTML = `
-      <div style="background:#141414;color:#fff;height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:20px;font-family:sans-serif;">
-        <h2 style="color:#e50914;">Critical Load Error</h2>
-        <p>The application encountered a critical error during startup.</p>
-        <div style="background:#333;padding:15px;border-radius:5px;max-width:800px;overflow:auto;margin:20px 0;text-align:left;">
-          <code style="color:#ff6b6b;">${error?.toString() || message}</code>
-        </div>
-        <button onclick="window.location.reload()" style="padding:10px 20px;background:#e50914;color:white;border:none;border-radius:4px;cursor:pointer;font-weight:bold;">Reload Page</button>
-      </div>
-    `;
+    root.textContent = '';
+
+    const container = document.createElement('div');
+    container.style.cssText =
+      'background:#141414;color:#fff;min-height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:20px;font-family:sans-serif;';
+
+    const heading = document.createElement('h2');
+    heading.style.cssText = 'color:#e50914;margin-bottom:8px;';
+    heading.textContent = 'Erro Crítico de Carregamento';
+
+    const subtitle = document.createElement('p');
+    subtitle.style.cssText = 'color:#ccc;max-width:600px;margin-bottom:16px;';
+    subtitle.textContent = 'O aplicativo encontrou um erro crítico durante a inicialização.';
+
+    const codeBox = document.createElement('div');
+    codeBox.style.cssText =
+      'background:#262626;padding:15px;border-radius:6px;max-width:800px;width:100%;overflow:auto;margin:16px 0;text-align:left;border:1px solid #444;';
+
+    const translatedText = translateStartupErrorMessage(rawErrorText);
+    const translatedCode = document.createElement('code');
+    translatedCode.style.cssText = 'color:#ff8a8a;display:block;white-space:pre-wrap;word-break:break-word;';
+    translatedCode.textContent = translatedText;
+    codeBox.appendChild(translatedCode);
+
+    if (translatedText !== rawErrorText) {
+      const originalCode = document.createElement('code');
+      originalCode.style.cssText =
+        'color:#999;display:block;margin-top:8px;font-size:12px;white-space:pre-wrap;word-break:break-word;';
+      originalCode.textContent = `Detalhe técnico: ${rawErrorText}`;
+      codeBox.appendChild(originalCode);
+    }
+
+    const reloadBtn = document.createElement('button');
+    reloadBtn.style.cssText =
+      'padding:10px 20px;background:#e50914;color:white;border:none;border-radius:4px;cursor:pointer;font-weight:bold;';
+    reloadBtn.textContent = 'Recarregar Página';
+    reloadBtn.onclick = () => window.location.reload();
+
+    container.appendChild(heading);
+    container.appendChild(subtitle);
+    container.appendChild(codeBox);
+    container.appendChild(reloadBtn);
+    root.appendChild(container);
   }
 };
 
@@ -60,6 +158,9 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
 
   render() {
     if (this.state.hasError) {
+      const rawError = this.state.error?.toString() || 'Erro inesperado';
+      const translatedError = translateStartupErrorMessage(rawError);
+
       return (
         <div style={{ 
           height: '100vh', 
@@ -88,7 +189,14 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
             overflow: 'auto',
             border: '1px solid #555'
           }}>
-            <code style={{ color: '#ff4444', display: 'block', marginBottom: '10px' }}>{this.state.error?.toString()}</code>
+            <code style={{ color: '#ff4444', display: 'block', marginBottom: translatedError !== rawError ? '8px' : '0' }}>
+              {translatedError}
+            </code>
+            {translatedError !== rawError && (
+              <code style={{ color: '#aaa', display: 'block', fontSize: '12px' }}>
+                Detalhe técnico: {rawError}
+              </code>
+            )}
           </div>
           <button 
             onClick={() => window.location.reload()} 
@@ -124,11 +232,9 @@ const root = ReactDOM.createRoot(rootElement);
 
 try {
   root.render(
-    <React.StrictMode>
-      <ErrorBoundary>
-        <App />
-      </ErrorBoundary>
-    </React.StrictMode>
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   );
 } catch (e) {
   console.error("Root Render Error:", e);

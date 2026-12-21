@@ -65,12 +65,95 @@ const cleanArray = (val: any): string[] => {
     return [];
 };
 
+const mapRawSupabaseMovie = (item: any): Movie => {
+    const td = Array.isArray(item.technicaldetails) ? item.technicaldetails[0] : (item.technicaldetails || {});
+    const descObj = Array.isArray(item.description) ? item.description[0] : (item.description || {});
+
+    const rawDesc = typeof item.description === 'string' ? item.description : item.descriptionen;
+    const rawDescPt = typeof item.descriptionPt === 'string' ? item.descriptionPt : item.descriptionpt;
+
+    const qid = item.wikidataid || item.wikidataId;
+    const drivePoster = getGoogleDrivePosterUrl(qid);
+    const rawPoster = item.posterurl || item.posterUrl || "";
+    const isRawPosterDrive = rawPoster.includes('lh3.googleusercontent.com') || rawPoster.includes('drive.google.com');
+
+    let finalPoster = rawPoster;
+    let backupPoster: string | undefined = undefined;
+
+    if (isRawPosterDrive) {
+        finalPoster = rawPoster;
+        if (drivePoster && drivePoster !== rawPoster) {
+            backupPoster = drivePoster;
+        }
+    } else if (drivePoster) {
+        finalPoster = drivePoster;
+        backupPoster = rawPoster || undefined;
+    } else {
+        finalPoster = rawPoster;
+    }
+
+    return {
+        id: String(item.id || qid || `id-${Math.random()}`),
+        wikidataId: qid,
+        title: item.title,
+        titlePt: item.titlept || item.titlePt,
+        originalTitle: item.originaltitle || item.originalTitle,
+        year: item.year,
+        language: item.language || "Unknown",
+        hasSubtitles: item.hassubtitles || item.hasSubtitles,
+        subtitleUrl: item.subtitleurl || item.subtitleUrl,
+        posterUrl: finalPoster,
+        backupPosterUrl: backupPoster,
+        videoUrl: item.videourl || item.videoUrl,
+        trailerUrl: item.trailerurl || item.trailerUrl,
+        description: rawDesc || descObj.descriptionen || "",
+        descriptionPt: rawDescPt || descObj.descriptionpt || "",
+        duration: td.duration || item.duration || "",
+        genres: cleanArray(td.genres || item.genres),
+        director: td.director || item.director || "Unknown",
+        directorId: td.directorid || td.directorId || item.directorid || item.directorId,
+        type: item.type || "Movie",
+        rating: td.rating || item.rating || "",
+        cast: cleanArray(td.castmembers || td.cast_members || td.castMembers || item.cast_members || item.castmembers || item.castMembers),
+        cinematographers: cleanArray(td.cinematographers || item.cinematographers),
+        composers: cleanArray(td.composers || item.composers),
+        themes: cleanArray(td.themes || item.themes),
+        popularity: item.popularity || 0,
+        awards: cleanArray(item.awards),
+        license: td.sourcelabel || item.license || ""
+    };
+};
+
+export const fetchSupabaseMovieByWikidataId = async (wikidataId: string): Promise<Movie | null> => {
+    const cleanQid = String(wikidataId || '').trim().toUpperCase();
+    if (!cleanQid) return null;
+    try {
+        const supabase = await getSupabase();
+        if (!supabase) return null;
+
+        const { data, error } = await supabase
+            .from('movies')
+            .select('*, technicaldetails(*), description(*)')
+            .ilike('wikidataid', cleanQid)
+            .maybeSingle();
+
+        if (error || !data) {
+            if (error) console.warn('fetchSupabaseMovieByWikidataId warning:', error.message);
+            return null;
+        }
+        return mapRawSupabaseMovie(data);
+    } catch (err) {
+        console.warn('fetchSupabaseMovieByWikidataId error:', err);
+        return null;
+    }
+};
+
 export const fetchSupabaseMovies = async (): Promise<Movie[]> => {
     try {
         const supabase = await getSupabase();
         if (!supabase) return localMovies;
 
-        let allMovies: any[] = [];
+        const allMovies: any[] = [];
         let from = 0;
         const step = 1000;
         let hasMore = true;
@@ -105,7 +188,7 @@ export const fetchSupabaseMovies = async (): Promise<Movie[]> => {
             }
 
             if (data && data.length > 0) {
-                allMovies = [...allMovies, ...data];
+                allMovies.push(...data);
                 if (data.length < step) hasMore = false;
                 else from += step;
             } else {
@@ -118,68 +201,13 @@ export const fetchSupabaseMovies = async (): Promise<Movie[]> => {
             return localMovies;
         }
 
-        const moviesWithIds = allMovies.map(item => ({...item, id: String(item.id || `id-${Math.random()}`)}));
-        const uniqueMovies = Array.from(new Map(moviesWithIds.map(item => [item.id, item])).values());
+        const uniqueMap = new Map<string, any>();
+        for (const item of allMovies) {
+            const id = String(item.id || `id-${Math.random()}`);
+            uniqueMap.set(id, { ...item, id });
+        }
 
-        return uniqueMovies.map((item: any) => {
-            // Merge joined tables
-            const td = Array.isArray(item.technicaldetails) ? item.technicaldetails[0] : (item.technicaldetails || {});
-            const descObj = Array.isArray(item.description) ? item.description[0] : (item.description || {});
-            
-            const rawDesc = typeof item.description === 'string' ? item.description : item.descriptionen;
-            const rawDescPt = typeof item.descriptionPt === 'string' ? item.descriptionPt : item.descriptionpt;
-
-            const qid = item.wikidataid || item.wikidataId;
-            const drivePoster = getGoogleDrivePosterUrl(qid);
-            const rawPoster = item.posterurl || item.posterUrl || "";
-            const isRawPosterDrive = rawPoster.includes('lh3.googleusercontent.com') || rawPoster.includes('drive.google.com');
-
-            let finalPoster = rawPoster;
-            let backupPoster: string | undefined = undefined;
-
-            if (isRawPosterDrive) {
-                finalPoster = rawPoster;
-                if (drivePoster && drivePoster !== rawPoster) {
-                    backupPoster = drivePoster;
-                }
-            } else if (drivePoster) {
-                finalPoster = drivePoster;
-                backupPoster = rawPoster || undefined;
-            } else {
-                finalPoster = rawPoster;
-            }
-
-            return {
-                id: item.id,
-                wikidataId: qid,
-                title: item.title,
-                titlePt: item.titlept || item.titlePt,
-                originalTitle: item.originaltitle || item.originalTitle,
-                year: item.year,
-                language: item.language || "Unknown",
-                hasSubtitles: item.hassubtitles || item.hasSubtitles,
-                subtitleUrl: item.subtitleurl || item.subtitleUrl,
-                posterUrl: finalPoster,
-                backupPosterUrl: backupPoster,
-                videoUrl: item.videourl || item.videoUrl,
-                trailerUrl: item.trailerurl || item.trailerUrl,
-                description: rawDesc || descObj.descriptionen || "",
-                descriptionPt: rawDescPt || descObj.descriptionpt || "",
-                duration: td.duration || item.duration || "",
-                genres: cleanArray(td.genres || item.genres),
-                director: td.director || item.director || "Unknown",
-                directorId: td.directorid || td.directorId || item.directorid || item.directorId,
-                type: item.type || "Movie",
-                rating: td.rating || item.rating || "",
-                cast: cleanArray(td.castmembers || td.cast_members || td.castMembers || item.cast_members || item.castmembers || item.castMembers),
-                cinematographers: cleanArray(td.cinematographers || item.cinematographers),
-                composers: cleanArray(td.composers || item.composers),
-                themes: cleanArray(td.themes || item.themes),
-                popularity: item.popularity || 0,
-                awards: cleanArray(item.awards),
-                license: td.sourcelabel || item.license || ""
-            };
-        });
+        return Array.from(uniqueMap.values()).map(mapRawSupabaseMovie);
     } catch (err) { 
         console.error("fetchSupabaseMovies error:", err);
         return localMovies; 

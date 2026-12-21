@@ -35,8 +35,14 @@ const renderImageToWebp = (
     const canvas = document.createElement('canvas');
     canvas.width = targetWidth;
     canvas.height = targetHeight;
+    const releaseCanvas = () => {
+      canvas.width = 0;
+      canvas.height = 0;
+    };
+
     const ctx = canvas.getContext('2d');
     if (!ctx) {
+      releaseCanvas();
       reject(new Error('Contexto 2D indisponível para converter imagem em WebP.'));
       return;
     }
@@ -44,6 +50,7 @@ const renderImageToWebp = (
     ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
     canvas.toBlob(
       (blob) => {
+        releaseCanvas();
         if (!blob) {
           reject(new Error('Navegador não conseguiu converter a imagem para WebP.'));
           return;
@@ -56,10 +63,28 @@ const renderImageToWebp = (
   });
 };
 
+const optimizeWikimediaPosterFetchUrl = (imageUrl: string): string => {
+  try {
+    const parsed = new URL(imageUrl);
+    if (
+      parsed.hostname.toLowerCase() === 'commons.wikimedia.org' &&
+      parsed.pathname.includes('/wiki/Special:FilePath/') &&
+      !parsed.searchParams.has('width')
+    ) {
+      parsed.searchParams.set('width', '1200');
+      return parsed.toString();
+    }
+  } catch {
+    // keep original url
+  }
+  return imageUrl;
+};
+
 export const convertImageUrlToWebpBlob = async (imageUrl: string): Promise<Blob> => {
-  const fetchTarget = isWikimediaHost(imageUrl)
-    ? `/api/drive/proxy-image?url=${encodeURIComponent(imageUrl)}`
-    : imageUrl;
+  const boundedUrl = optimizeWikimediaPosterFetchUrl(imageUrl);
+  const fetchTarget = isWikimediaHost(boundedUrl)
+    ? `/api/drive/proxy-image?url=${encodeURIComponent(boundedUrl)}`
+    : boundedUrl;
 
   const response = await fetch(fetchTarget);
   if (!response.ok) {
@@ -69,9 +94,10 @@ export const convertImageUrlToWebpBlob = async (imageUrl: string): Promise<Blob>
 
   const sourceBlob = await response.blob();
   const objectUrl = URL.createObjectURL(sourceBlob);
+  let decodedImg: HTMLImageElement | null = null;
 
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    decodedImg = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
       el.onerror = () => reject(new Error('Não foi possível decodificar a imagem do Wikidata.'));
@@ -84,7 +110,7 @@ export const convertImageUrlToWebpBlob = async (imageUrl: string): Promise<Blob>
 
     for (const maxWidth of widthSteps) {
       for (const quality of qualitySteps) {
-        const candidate = await renderImageToWebp(img, maxWidth, quality);
+        const candidate = await renderImageToWebp(decodedImg, maxWidth, quality);
         if (candidate.size < MAX_WEBP_BYTES) {
           return candidate;
         }
@@ -93,6 +119,11 @@ export const convertImageUrlToWebpBlob = async (imageUrl: string): Promise<Blob>
 
     throw new Error('Não foi possível comprimir a imagem WebP para menos de 1 MB.');
   } finally {
+    if (decodedImg) {
+      decodedImg.onload = null;
+      decodedImg.onerror = null;
+      decodedImg.src = '';
+    }
     URL.revokeObjectURL(objectUrl);
   }
 };

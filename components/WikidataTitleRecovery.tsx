@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ADMIN_AUTH_UPDATED_EVENT, buildAdminRequestInit, hasClientAdminSession } from "../utils/adminAuth";
+import { deleteSupabaseMovies } from "../services/supabaseClient";
 import {
   AlertTriangle,
   Download,
@@ -13,6 +14,7 @@ import {
   Search,
   ShieldCheck,
   Square,
+  Trash2,
   Upload,
 } from "lucide-react";
 
@@ -149,6 +151,9 @@ export const WikidataTitleRecovery: React.FC<{ onRefresh?: () => void }> = ({ on
   const [pushingQid, setPushingQid] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
+  const [selectedQids, setSelectedQids] = useState<string[]>([]);
+  const [deletingSelected, setDeletingSelected] = useState(false);
+  const [deleteAlert, setDeleteAlert] = useState<{ type: "warning" | "success" | "danger"; text: string } | null>(null);
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -162,10 +167,17 @@ export const WikidataTitleRecovery: React.FC<{ onRefresh?: () => void }> = ({ on
       const response = await fetch("/api/admin/wikidata-title-recovery/unresolved", reqInit);
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || "Falha ao listar produções não corrigidas.");
-      setUnresolved(Array.isArray(payload.items) ? payload.items : []);
+      const nextItems: UnresolvedItem[] = Array.isArray(payload.items) ? payload.items : [];
+      setUnresolved(nextItems);
       setSummary(payload.summary || EMPTY_SUMMARY);
+      const remainingQids = new Set(nextItems.map((item) => item.wikidataid));
+      setSelectedQids((prev) => prev.filter((qid) => remainingQids.has(qid)));
     } catch (e: any) {
-      if (!silent) setError(e?.message || String(e));
+      if (!silent) {
+        const errMsg = e?.message || String(e);
+        setError(errMsg);
+        setDeleteAlert({ type: "danger", text: errMsg });
+      }
     } finally {
       if (!silent) setLoadingList(false);
     }
@@ -360,6 +372,98 @@ export const WikidataTitleRecovery: React.FC<{ onRefresh?: () => void }> = ({ on
     } catch (e: any) {
       setError(e?.message || String(e));
     }
+  };
+
+  const handleDeleteSelected = async () => {
+    if (!selectedQids.length) {
+      const msg = "Selecione ao menos uma produção visual para excluir.";
+      setError(msg);
+      setDeleteAlert({ type: "danger", text: msg });
+      return;
+    }
+    if (!hasClientAdminSession()) {
+      const msg = "Entre com uma conta administradora autorizada.";
+      setError(msg);
+      setDeleteAlert({ type: "danger", text: msg });
+      return;
+    }
+
+    const qidsToDelete = [...selectedQids];
+    setError("");
+    setMessage("Excluindo produções visuais selecionadas");
+    setDeleteAlert({ type: "warning", text: "Excluindo produções visuais selecionadas" });
+    setDeletingSelected(true);
+    setBusy(true);
+
+    try {
+      const reqInit = await buildAdminRequestInit({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ qids: qidsToDelete }),
+      });
+      const response = await fetch("/api/admin/wikidata-title-recovery/movies/batch-delete", reqInit);
+      const payload = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        if (response.status === 503) {
+          await deleteSupabaseMovies(qidsToDelete);
+        } else {
+          throw new Error(payload.error || "Falha ao excluir produções selecionadas.");
+        }
+      }
+
+      const deletedSet = new Set(
+        (Array.isArray(payload.deletedQids) && payload.deletedQids.length ? payload.deletedQids : qidsToDelete).map(
+          (q: unknown) => String(q || "").trim().toUpperCase()
+        )
+      );
+
+      const remaining = unresolved.filter(
+        (item) => !deletedSet.has(String(item.wikidataid || "").trim().toUpperCase())
+      );
+      setUnresolved(remaining);
+      setSummary({
+        total: remaining.length,
+        failed: remaining.filter((i) => i.queueStatus === "failed").length,
+        missing_entity: remaining.filter((i) => i.queueStatus === "missing_entity").length,
+        no_title: remaining.filter((i) => i.queueStatus === "no_title").length,
+        incomplete: remaining.filter((i) => i.queueStatus === "incomplete").length,
+        missing_qid: remaining.filter((i) => i.queueStatus === "missing_qid").length,
+        not_queued: remaining.filter((i) => i.queueStatus === "not_queued").length,
+        pending: remaining.filter((i) => i.queueStatus === "pending" || i.queueStatus === "processing").length,
+      });
+      setSelectedQids([]);
+      const successMsg = payload.message || `${qidsToDelete.length} produção(ões) visual(is) excluída(s) com sucesso do Supabase.`;
+      setMessage(successMsg);
+      setDeleteAlert({ type: "success", text: successMsg });
+
+      onRefresh?.();
+      await Promise.all([request("status"), fetchUnresolved(true)]);
+    } catch (e: any) {
+      const errMsg = e?.message || String(e);
+      setError(errMsg);
+      setMessage("");
+      setDeleteAlert({ type: "danger", text: errMsg });
+    } finally {
+      setDeletingSelected(false);
+      setBusy(false);
+    }
+  };
+
+  const toggleSelectAllVisible = () => {
+    const validVisibleQids = visibleItems.filter((i) => i.validQid && i.wikidataid).map((i) => i.wikidataid);
+    const allSelected = validVisibleQids.every((qid) => selectedQids.includes(qid));
+    if (allSelected) {
+      setSelectedQids((prev) => prev.filter((q) => !validVisibleQids.includes(q)));
+    } else {
+      setSelectedQids((prev) => Array.from(new Set([...prev, ...validVisibleQids])));
+    }
+  };
+
+  const toggleSelectOne = (qid: string) => {
+    setSelectedQids((prev) =>
+      prev.includes(qid) ? prev.filter((q) => q !== qid) : [...prev, qid]
+    );
   };
 
   const filteredItems = useMemo(() => {
@@ -593,20 +697,48 @@ export const WikidataTitleRecovery: React.FC<{ onRefresh?: () => void }> = ({ on
             <button
               type="button"
               className="btn btn-sm btn-outline-info d-flex align-items-center gap-1"
-              disabled={loadingList}
-              onClick={() => void fetchUnresolved(false)}
+              disabled={loadingList || deletingSelected}
+              onClick={() => {
+                setDeleteAlert(null);
+                void fetchUnresolved(false);
+              }}
             >
               {loadingList ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
               <span>Atualizar lista</span>
             </button>
-            {filteredItems.length > 0 && (
-              <button type="button" className="btn btn-sm btn-outline-light d-flex align-items-center gap-1" onClick={exportCsv}>
-                <Download size={14} />
-                <span>Exportar CSV</span>
-              </button>
+            {(filteredItems.length > 0 || deletingSelected || selectedQids.length > 0) && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-danger d-flex align-items-center gap-1"
+                  disabled={busy || deletingSelected || selectedQids.length === 0}
+                  aria-busy={deletingSelected}
+                  onClick={() => void handleDeleteSelected()}
+                  title="Excluir do Supabase todas as produções visuais selecionadas"
+                >
+                  {deletingSelected ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                  <span>Excluir selecionados ({selectedQids.length})</span>
+                </button>
+                {filteredItems.length > 0 && (
+                  <button type="button" className="btn btn-sm btn-outline-light d-flex align-items-center gap-1" onClick={exportCsv}>
+                    <Download size={14} />
+                    <span>Exportar CSV</span>
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
+
+        {deleteAlert && (
+          <div
+            className={`alert alert-${deleteAlert.type} py-2 small d-flex align-items-center gap-2 mb-3`}
+            role="alert"
+          >
+            {deletingSelected && <Loader2 size={15} className="animate-spin flex-shrink-0" />}
+            <span>{deleteAlert.text}</span>
+          </div>
+        )}
 
         <div className="row g-2 mb-3">
           <div className="col-12 col-md-6">
@@ -659,8 +791,22 @@ export const WikidataTitleRecovery: React.FC<{ onRefresh?: () => void }> = ({ on
           <>
             <div className="table-responsive" style={{ maxHeight: 460 }}>
               <table className="table table-dark table-sm table-hover align-middle mb-0">
-                <thead style={{ position: "sticky", top: 0 }}>
+                <thead style={{ position: "sticky", top: 0, zIndex: 2 }}>
                   <tr>
+                    <th style={{ width: 36 }} className="text-center">
+                      <input
+                        type="checkbox"
+                        className="form-check-input"
+                        title="Selecionar visíveis da página"
+                        checked={
+                          visibleItems.filter((i) => i.validQid && i.wikidataid).length > 0 &&
+                          visibleItems
+                            .filter((i) => i.validQid && i.wikidataid)
+                            .every((i) => selectedQids.includes(i.wikidataid))
+                        }
+                        onChange={toggleSelectAllVisible}
+                      />
+                    </th>
                     <th>QID / Tipo</th>
                     <th>Campos no catálogo (movies)</th>
                     <th>Retorno Wikidata</th>
@@ -672,8 +818,21 @@ export const WikidataTitleRecovery: React.FC<{ onRefresh?: () => void }> = ({ on
                   {visibleItems.map((item) => {
                     const meta = STATUS_META[item.queueStatus] || { label: item.queueStatus, badgeClass: "bg-secondary text-white" };
                     const isRetryingRow = retryingQid === item.wikidataid;
+                    const isSelected = selectedQids.includes(item.wikidataid);
                     return (
                       <tr key={`${item.id}-${item.wikidataid}`}>
+                        <td className="text-center">
+                          {item.validQid ? (
+                            <input
+                              type="checkbox"
+                              className="form-check-input"
+                              checked={isSelected}
+                              onChange={() => toggleSelectOne(item.wikidataid)}
+                            />
+                          ) : (
+                            <span className="text-secondary">—</span>
+                          )}
+                        </td>
                         <td className="small text-nowrap">
                           {item.validQid ? (
                             <a

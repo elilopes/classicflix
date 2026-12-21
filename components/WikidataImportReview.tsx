@@ -276,12 +276,11 @@ export const WikidataImportReview: React.FC<Props> = ({ item, existingMovie, onC
         media: selectedMediaItems,
       });
       setError('');
-      onSaved();
-      onClose();
+      setSaving(false);
       console.info('ClassicFlix import job:', jobId);
+      onSaved();
     } catch (err: any) {
       setError(err?.message || 'Não foi possível salvar a produção.');
-    } finally {
       setSaving(false);
     }
   };
