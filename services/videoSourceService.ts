@@ -353,31 +353,22 @@ const persistVideoSource = async (data: {
     const { movie, directUrl, archiveId, commons, youtube, imdbId, tmdbCompanyId, tmdbId } = data;
 
     try {
-        const supabase = await getSupabase();
-        if (!supabase) throw new Error('Supabase indisponível. A fonte não foi salva.');
-        {
-            // Update movies table
-            if (movie.wikidataId) {
-                await updateSupabaseMovie(movie.wikidataId, {
-                    ...movie,
-                    videoUrl: directUrl
-                });
-
-                // Update identifiers table
-                const identifierPatch: Record<string, any> = {
-                    wikidataid: movie.wikidataId,
-                    updatedat: new Date().toISOString()
-                };
-                if (archiveId) identifierPatch.archiveid = archiveId;
-                if (commons) identifierPatch.commons = commons;
-                if (youtube) identifierPatch.youtube = youtube;
-                const { error: identifiersError } = await supabase.from('identifiers').upsert(identifierPatch, { onConflict: 'wikidataid' });
-                if (identifiersError) throw identifiersError;
-            } else if (movie.id) {
-                await supabase.from('movies').update({
-                    videourl: directUrl
-                }).eq('id', movie.id);
-            }
+        // The player reads the selected source from movies.videourl.
+        // Do not write to identifiers from the browser: its RLS policy intentionally
+        // blocks this client-side upsert. Identifier enrichment must use a trusted
+        // server-side admin workflow, not weaken the table policy.
+        if (movie.wikidataId) {
+            await updateSupabaseMovie(movie.wikidataId, {
+                ...movie,
+                videoUrl: directUrl
+            });
+        } else if (movie.id) {
+            const supabase = await getSupabase();
+            if (!supabase) throw new Error('Supabase indisponível. A fonte não foi salva.');
+            const { error } = await supabase.from('movies').update({ videourl: directUrl }).eq('id', movie.id);
+            if (error) throw error;
+        } else {
+            throw new Error('Produção sem identificador válido; não foi possível salvar a fonte.');
         }
     } catch (dbErr) {
         console.warn("Could not persist video source to Supabase:", dbErr);
