@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ExternalLink, Loader2, Play, RefreshCw, Search, Video, X, Save } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Loader2, Play, RefreshCw, Search, Video } from 'lucide-react';
 import type { Movie } from '../types';
 import { findMovieVideoCandidates, saveSelectedMovieVideoSource, type VideoSourceCandidate } from '../services/videoSourceService';
 import { hasClientAdminSession } from '../utils/adminAuth';
@@ -35,6 +35,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
   }), [movies, query, onlyMissing]);
 
   const searchOne = async (movie: Movie) => {
+    if (!hasClientAdminSession()) { setError('Entre com a conta administradora para pesquisar fontes de vídeo.'); return; }
     const key = keyFor(movie);
     setError(''); setNotice(''); setStatuses(prev => ({ ...prev, [key]: 'Consultando Internet Archive, Commons, YouTube e identificadores Wikidata…' }));
     try {
@@ -69,7 +70,9 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
         setCurrent(value => value + 1);
         await new Promise(resolve => window.setTimeout(resolve, 250));
       }
-      setNotice(`Busca concluída. ${foundCount} produção(ões) com possíveis fontes. Revise e aprove cada link individualmente.`);
+      setNotice(cancelRef.current
+        ? `Busca interrompida após ${current} produção(ões). ${foundCount} produção(ões) têm possíveis fontes; revise e aprove cada link individualmente.`
+        : `Busca concluída. ${foundCount} produção(ões) com possíveis fontes. Revise e aprove cada link individualmente.`);
     } finally {
       setSearching(false); cancelRef.current = false;
     }
@@ -162,7 +165,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
               <a className="btn btn-outline-secondary btn-sm" href={`https://vimeo.com/search?q=${encodeURIComponent([movie.originalTitle, movie.title, movie.year].filter(Boolean).join(" "))}`} target="_blank" rel="noreferrer">Pesquisar no Vimeo <ExternalLink size={11} /></a>
             </div>
             {found.length > 0 && <div className="d-flex flex-column gap-2 mt-3">
-              {found.map((candidate, index) => <div key={candidate.url} className="rounded border border-secondary p-2">
+              {found.map((candidate) => <div key={candidate.url} className="rounded border border-secondary p-2">
                 <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
                   <div className="min-w-0">
                     <span className="badge bg-secondary me-2">{sourceLabel[candidate.source]}</span>
