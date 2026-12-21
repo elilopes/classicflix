@@ -16,7 +16,7 @@ const keyFor = (movie: Movie) => movie.wikidataId || movie.id;
 export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
   const [query, setQuery] = useState('');
   const [onlyMissing, setOnlyMissing] = useState(true);
-  const [verificationLimit, setVerificationLimit] = useState(100);
+  const [verificationLimit, setVerificationLimit] = useState(25);
   const [candidates, setCandidates] = useState<CandidateMap>({});
   const [statuses, setStatuses] = useState<StatusMap>({});
   const [searching, setSearching] = useState(false);
