@@ -245,7 +245,6 @@ export interface VideoSourceCandidate {
 /** Search only: this function never writes to Supabase. The administrator must approve a candidate. */
 export const findMovieVideoCandidates = async (movie: Movie): Promise<VideoSourceCandidate[]> => {
     const candidates: VideoSourceCandidate[] = [];
-    const titles = [...new Set([movie.originalTitle, movie.title, movie.titlePt].filter(Boolean) as string[])];
     const existingUrl = String(movie.videoUrl || '').trim();
     if (/vimeo\.com\/(?:video\/)?\d+/i.test(existingUrl)) {
         candidates.push({ source: 'vimeo', url: existingUrl, title: 'Link Vimeo já cadastrado', confidence: 1 });
@@ -254,36 +253,62 @@ export const findMovieVideoCandidates = async (movie: Movie): Promise<VideoSourc
     let imdbId = movie.identifiers?.imdbId;
     let commonsUrl = movie.identifiers?.wikimediaCommons;
     let youtubeId = extractYouTubeId(movie.identifiers?.youtubeId);
-    if (movie.wikidataId && (!archiveId || !imdbId || !commonsUrl || !youtubeId)) {
-        const ids = await fetchMovieIdentifiers(movie.wikidataId);
+    const qid = String(movie.wikidataId || '').trim().toUpperCase();
+
+    // Wikimedia Commons is primary: resolve P10 from this exact Wikidata entity.
+    if (/^Q\d+$/.test(qid)) {
+        const ids = await fetchMovieIdentifiers(qid);
         archiveId ||= ids.archiveId || undefined;
         imdbId ||= ids.imdbId || undefined;
         commonsUrl ||= ids.commonsVideo || undefined;
         youtubeId ||= ids.youtubeId || undefined;
     }
-    const jobs = await Promise.allSettled([
-        searchArchiveOrg({ title: movie.title, originalTitle: movie.originalTitle || movie.titlePt, year: movie.year, archiveId, imdbId }),
-        searchWikimediaCommons({ title: movie.title, originalTitle: movie.originalTitle || movie.titlePt, commonsUrl }),
-        youtubeId ? Promise.resolve(youtubeId) : searchYouTubeByTitle(movie),
-    ]);
-    const archive = jobs[0].status === 'fulfilled' ? jobs[0].value : null;
+    const commons = await searchWikimediaCommons({
+        title: movie.title,
+        originalTitle: movie.originalTitle || movie.titlePt,
+        commonsUrl,
+    }).catch(() => ({ directUrl: null, fileName: null, pageUrl: null }));
+
+    if (commons.directUrl) {
+        candidates.push({
+            source: 'commons',
+            url: commons.directUrl,
+            title: commons.fileName || 'Vídeo do Wikimedia Commons',
+            pageUrl: commons.pageUrl || undefined,
+            fileName: commons.fileName || undefined,
+            confidence: 1,
+        });
+        return candidates;
+    }
+
+    // Search fallback providers only when Commons has no playable video.
+    const archive = await searchArchiveOrg({
+        title: movie.title,
+        originalTitle: movie.originalTitle || movie.titlePt,
+        year: movie.year,
+        archiveId,
+        imdbId,
+    }).catch(() => null);
     if (archive?.directUrl) candidates.push({
-        source: 'archive', url: archive.directUrl, title: archive.fileName || 'Vídeo do Internet Archive',
-        pageUrl: archive.archiveId ? `https://archive.org/details/${encodeURIComponent(archive.archiveId)}` : undefined,
-        archiveId: archive.archiveId || archiveId, fileName: archive.fileName || undefined, confidence: 0.9,
+        source: 'archive',
+        url: archive.directUrl,
+        title: archive.fileName || 'Vídeo do Internet Archive',
+        pageUrl: archive.archiveId ? 'https://archive.org/details/' + encodeURIComponent(archive.archiveId) : undefined,
+        archiveId: archive.archiveId || archiveId,
+        fileName: archive.fileName || undefined,
+        confidence: 0.9,
     });
-    const commons = jobs[1].status === 'fulfilled' ? jobs[1].value : null;
-    if (commons?.directUrl) candidates.push({
-        source: 'commons', url: commons.directUrl, title: commons.fileName || 'Vídeo do Wikimedia Commons',
-        pageUrl: commons.pageUrl || undefined, fileName: commons.fileName || undefined, confidence: 0.88,
-    });
-    const foundYoutube = jobs[2].status === 'fulfilled' ? jobs[2].value : null;
+
+    const foundYoutube = youtubeId || await searchYouTubeByTitle(movie);
     if (foundYoutube) {
-        const url = `https://www.youtube.com/watch?v=${foundYoutube}`;
+        const url = 'https://www.youtube.com/watch?v=' + foundYoutube;
         if (!candidates.some(candidate => candidate.url === url)) candidates.push({
             source: 'youtube', url, title: 'Vídeo do YouTube', confidence: 0.75,
         });
     }
+
+    // Vimeo title search requires an API token. Existing Vimeo links are kept
+    // above; the admin UI supports manual URL entry and the official search page.
     return candidates;
 };
 
