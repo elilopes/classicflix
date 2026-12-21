@@ -40,7 +40,7 @@ export function createVideoSourceRouter() {
     const body = req.body || {};
     const action = String(body.action || "");
     const qid = normalizeQid(body.wikidataId);
-    if (action !== "status" && !/^Q[1-9]\\d*$/.test(qid)) {
+    if (action !== "status" && !/^Q[1-9]\d*$/.test(qid)) {
       return res.status(400).json({ error: "QID inválido ou ausente." });
     }
 
@@ -54,7 +54,7 @@ export function createVideoSourceRouter() {
     try {
       if (action === "status") {
         const qids = Array.isArray(body.wikidataIds)
-          ? [...new Set(body.wikidataIds.map(normalizeQid).filter((value: string) => /^Q[1-9]\\d*$/.test(value)))]
+          ? [...new Set(body.wikidataIds.map(normalizeQid).filter((value: string) => /^Q[1-9]\d*$/.test(value)))]
           : [];
         if (qids.length > 500) return res.status(400).json({ error: "Consulte no máximo 500 QIDs por solicitação." });
         if (!qids.length) return res.json({ items: [] });
