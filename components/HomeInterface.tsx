@@ -839,6 +839,10 @@ export const HomeFooter: React.FC<{ t: any; databaseMovies: Movie[] }> = ({
       !m.posterUrl.includes('placehold.co') &&
       !m.posterUrl.includes('ui-avatars.com')
   ).length;
+  const playerCount = databaseMovies.filter(
+    (m) => typeof m.videoUrl === 'string' && m.videoUrl.trim() !== '' &&
+      m.videoUrl !== 'null' && m.videoUrl !== 'undefined'
+  ).length;
 
   return (
     <footer className="bg-surface border-top border-secondary p-5 mt-5 text-center shadow">
@@ -846,7 +850,7 @@ export const HomeFooter: React.FC<{ t: any; databaseMovies: Movie[] }> = ({
       <p className="text-secondary small mb-2">{t.footerText}</p>
       <p className="text-white-50 small m-0 fw-bold">
         {t.totalMovies}: {databaseMovies.length} | {t.postersMovies || "Poster's Movies"}:{' '}
-        {posterCount}
+        {posterCount} | {t.playersMovies || "Player's Movies"}: {playerCount}
       </p>
     </footer>
   );
@@ -961,11 +965,16 @@ export const HomeInterface: React.FC<HomeInterfaceProps> = (props) => {
 
         <div className="container-fluid p-4">
           {isLoading ? (
-            <div className="row row-cols-5 row-cols-sm-6 row-cols-md-8 row-cols-lg-10 row-cols-xl-12 g-2">
+            <>
+              <p className="catalog-loading-message text-center fw-bold mb-3" role="status" aria-live="polite">
+                {t.catalogLoading || 'Visual productions catalog is being loaded...'}
+              </p>
+              <div className="row row-cols-5 row-cols-sm-6 row-cols-md-8 row-cols-lg-10 row-cols-xl-12 g-2">
               {[...Array(HOME_UI_CONFIG.skeletonCount)].map((_, i) => (
                 <SkeletonCard key={i} />
               ))}
-            </div>
+              </div>
+            </>
           ) : databaseMovies.length === 0 ? (
             <HomeOfflineState onRetry={onRefreshData} />
           ) : !isFiltering ? (
