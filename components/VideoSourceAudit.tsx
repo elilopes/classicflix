@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ExternalLink, Loader2, Play, RefreshCw, Search, Video } from 'lucide-react';
 import type { Movie } from '../types';
-import { findMovieVideoCandidates, saveSelectedMovieVideoSource, type VideoSourceCandidate } from '../services/videoSourceService';
+import { findMovieVideoCandidates, isNoMediaVideoUrl, markMovieAsNoMedia, saveSelectedMovieVideoSource, type VideoSourceCandidate } from '../services/videoSourceService';
 import { hasClientAdminSession } from '../utils/adminAuth';
 import { VideoPlayer } from './VideoPlayer';
 
@@ -24,6 +24,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
   const [total, setTotal] = useState(0);
   const cancelRef = useRef(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [noMediaKeys, setNoMediaKeys] = useState<Record<string, boolean>>({});
   const [preview, setPreview] = useState<{ movie: Movie; candidate: VideoSourceCandidate } | null>(null);
   const [manualUrls, setManualUrls] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
@@ -32,8 +33,8 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
   const targets = useMemo(() => movies.filter(movie => {
     const matchesQuery = !query || [movie.title, movie.originalTitle, movie.titlePt, movie.wikidataId]
       .some(value => String(value || '').toLowerCase().includes(query.toLowerCase()));
-    return matchesQuery && (!onlyMissing || !movie.videoUrl);
-  }), [movies, query, onlyMissing]);
+    return matchesQuery && !isNoMediaVideoUrl(movie.videoUrl) && !noMediaKeys[keyFor(movie)] && (!onlyMissing || !movie.videoUrl);
+  }), [movies, query, onlyMissing, noMediaKeys]);
 
   const selectedTargets = useMemo(
     () => targets.slice(0, Math.max(1, Math.min(10000, Math.floor(verificationLimit) || 1))),
@@ -41,6 +42,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
   );
 
   const searchOne = async (movie: Movie) => {
+    if (isNoMediaVideoUrl(movie.videoUrl) || noMediaKeys[keyFor(movie)]) return;
     if (!hasClientAdminSession()) { setError('Entre com a conta administradora para pesquisar fontes de vídeo.'); return; }
     const key = keyFor(movie);
     setError(''); setNotice(''); setStatuses(prev => ({ ...prev, [key]: 'Verificando primeiro o Wikimedia Commons pelo QID do Wikidata…' }));
@@ -64,6 +66,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
     try {
       for (const movie of selectedTargets) {
         if (cancelRef.current) break;
+        if (isNoMediaVideoUrl(movie.videoUrl) || noMediaKeys[keyFor(movie)]) continue;
         const key = keyFor(movie);
         setStatuses(prev => ({ ...prev, [key]: 'Pesquisando…' }));
         try {
@@ -105,6 +108,24 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
       setStatuses(prev => ({ ...prev, [key]: 'Link manual adicionado. Teste no player antes de salvar.' }));
       setError('');
     } catch (err: any) { setError(err?.message || 'Link inválido.'); }
+  };
+
+  const markNoMedia = async (movie: Movie) => {
+    if (!hasClientAdminSession()) { setError('Sessão administrativa não autorizada.'); return; }
+    const key = keyFor(movie);
+    setSavingKey(key); setError(''); setNotice('');
+    try {
+      await markMovieAsNoMedia(movie);
+      setNoMediaKeys(prev => ({ ...prev, [key]: true }));
+      setCandidates(prev => ({ ...prev, [key]: [] }));
+      setStatuses(prev => ({ ...prev, [key]: 'Marcada como no-midia. Nenhuma fonte será pesquisada para esta produção.' }));
+      setNotice(`“${movie.title}” foi marcada como no-midia no Supabase e removida da lista.`);
+      onRefresh?.();
+    } catch (err: any) {
+      setError(err?.message || 'Não foi possível salvar a marcação no Supabase.');
+    } finally {
+      setSavingKey(null);
+    }
   };
 
   const approveCandidate = async (movie: Movie, candidate: VideoSourceCandidate) => {
@@ -180,9 +201,14 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
                 {movie.videoUrl && <div className="small text-success text-break mt-1">Vídeo atual: {movie.videoUrl}</div>}
                 {statuses[key] && <div className="small text-info mt-1">{statuses[key]}</div>}
               </div>
-              <button type="button" className="btn btn-outline-info btn-sm align-self-start" disabled={searching} onClick={() => void searchOne(movie)}>
-                <RefreshCw size={14} className="me-1" /> Buscar novamente
-              </button>
+              <div className="d-flex flex-wrap gap-1 align-self-start">
+                <button type="button" className="btn btn-outline-info btn-sm" disabled={searching || savingKey === key} onClick={() => void searchOne(movie)}>
+                  <RefreshCw size={14} className="me-1" /> Buscar novamente
+                </button>
+                <button type="button" className="btn btn-outline-warning btn-sm" disabled={searching || savingKey === key} onClick={() => void markNoMedia(movie)}>
+                  {savingKey === key ? <Loader2 size={13} className="animate-spin me-1" /> : null} No midia
+                </button>
+              </div>
             </div>
             <div className="d-flex flex-wrap gap-2 mt-2">
               <input className="form-control form-control-sm bg-black text-white border-secondary" style={{ minWidth: 240, maxWidth: 480 }} value={manualUrls[key] || ''} onChange={e => setManualUrls(prev => ({ ...prev, [key]: e.target.value }))} placeholder="Ou cole um link Vimeo / vídeo direto…" />
