@@ -244,6 +244,8 @@ export interface VideoSourceCandidate {
 
 /** Search only: this function never writes to Supabase. The administrator must approve a candidate. */
 export const findMovieVideoCandidates = async (movie: Movie): Promise<VideoSourceCandidate[]> => {
+    // Never query any provider for records explicitly marked as having no media.
+    if (isNoMediaVideoUrl(movie.videoUrl)) return [];
     const candidates: VideoSourceCandidate[] = [];
     const existingUrl = String(movie.videoUrl || '').trim();
     if (/vimeo\.com\/(?:video\/)?\d+/i.test(existingUrl)) {
@@ -310,6 +312,25 @@ export const findMovieVideoCandidates = async (movie: Movie): Promise<VideoSourc
     // Vimeo title search requires an API token. Existing Vimeo links are kept
     // above; the admin UI supports manual URL entry and the official search page.
     return candidates;
+};
+
+/** Sentinel indicating that the administrator confirmed no media is available. */
+export const NO_MEDIA_VIDEO_URL = 'no-midia';
+export const isNoMediaVideoUrl = (value?: string | null): boolean =>
+    String(value || '').trim().toLowerCase() === NO_MEDIA_VIDEO_URL;
+
+/** Persist the explicit no-media decision without modifying other movie metadata. */
+export const markMovieAsNoMedia = async (movie: Movie): Promise<void> => {
+    const supabase = await getSupabase();
+    if (!supabase) throw new Error('Supabase indisponível. A marcação não foi salva.');
+    let query = supabase.from('movies').update({ videourl: NO_MEDIA_VIDEO_URL });
+    if (movie.wikidataId) query = query.eq('wikidataid', movie.wikidataId);
+    else if (movie.id) query = query.eq('id', movie.id);
+    else throw new Error('Produção sem identificador válido; não foi possível salvar a marcação.');
+    const { data, error } = await query.select('wikidataid').maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error('Nenhuma produção correspondente foi atualizada no Supabase.');
+    movie.videoUrl = NO_MEDIA_VIDEO_URL;
 };
 
 /** Persist only the exact URL explicitly selected by the administrator. */
