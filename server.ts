@@ -327,7 +327,7 @@ async function startServer() {
 
   // Public Vimeo fallback search. Search results are resolved through Vimeo's public oEmbed endpoint.
   app.get("/api/video/vimeo-search", async (req, res) => {
-    const query = typeof req.query.q === "string" ? req.query.q.trim().replace(/\\s+/g, " ").slice(0, 160) : "";
+    const query = typeof req.query.q === "string" ? req.query.q.trim().replace(/\s+/g, " ").slice(0, 160) : "";
     if (query.length < 3) return res.status(400).json({ error: "Informe um título válido para pesquisar." });
     try {
       const searchUrl = new URL("https://vimeo.com/search");
@@ -339,9 +339,9 @@ async function startServer() {
       if (!response.ok) return res.status(502).json({ error: "Não foi possível consultar a busca pública do Vimeo." });
       const html = await response.text();
       const ids = [...new Set([
-        ...Array.from(html.matchAll(/href=["']\\/(\\d{6,12})(?:[/?#]["'])/g), match => match[1]),
-        ...Array.from(html.matchAll(/data-clip-id=["'](\\d{6,12})["']/g), match => match[1]),
-        ...Array.from(html.matchAll(/"clip_id"\\s*:\\s*"(\\d{6,12})"/g), match => match[1]),
+        ...Array.from(html.matchAll(/href=["']\/(\d{6,12})(?:[/?#]["'])/g), match => match[1]),
+        ...Array.from(html.matchAll(/data-clip-id=["'](\d{6,12})["']/g), match => match[1]),
+        ...Array.from(html.matchAll(/"clip_id"\s*:\s*"(\d{6,12})"/g), match => match[1]),
       ])].slice(0, 12);
       const items = await Promise.all(ids.map(async (id) => {
         try {
