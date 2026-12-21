@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ExternalLink, Loader2, Play, RefreshCw, Search, Video, X, Save } from 'lucide-react';
 import type { Movie } from '../types';
 import { findMovieVideoCandidates, saveSelectedMovieVideoSource, type VideoSourceCandidate } from '../services/videoSourceService';
@@ -21,7 +21,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
   const [searching, setSearching] = useState(false);
   const [current, setCurrent] = useState(0);
   const [total, setTotal] = useState(0);
-  const [cancelRequested, setCancelRequested] = useState(false);
+  const cancelRef = useRef(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ movie: Movie; candidate: VideoSourceCandidate } | null>(null);
   const [manualUrls, setManualUrls] = useState<Record<string, string>>({});
@@ -50,12 +50,12 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
   const searchCatalog = async () => {
     if (!hasClientAdminSession()) { setError('Entre com a conta administradora para pesquisar fontes de vídeo.'); return; }
     if (!targets.length) { setNotice('Não há produções correspondentes aos filtros atuais.'); return; }
-    setSearching(true); setCancelRequested(false); setError(''); setNotice('');
+    setSearching(true); cancelRef.current = false; setError(''); setNotice('');
     setCurrent(0); setTotal(targets.length);
     let foundCount = 0;
     try {
       for (const movie of targets) {
-        if (cancelRequested) break;
+        if (cancelRef.current) break;
         const key = keyFor(movie);
         setStatuses(prev => ({ ...prev, [key]: 'Pesquisando…' }));
         try {
@@ -71,7 +71,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
       }
       setNotice(`Busca concluída. ${foundCount} produção(ões) com possíveis fontes. Revise e aprove cada link individualmente.`);
     } finally {
-      setSearching(false); setCancelRequested(false);
+      setSearching(false); cancelRef.current = false;
     }
   };
 
@@ -131,7 +131,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
             {searching ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
             Pesquisar catálogo ({targets.length})
           </button>
-          {searching && <button type="button" className="btn btn-outline-warning btn-sm" onClick={() => setCancelRequested(true)}>Cancelar após a produção atual</button>}
+          {searching && <button type="button" className="btn btn-outline-warning btn-sm" onClick={() => { cancelRef.current = true; }}>Cancelar após a produção atual</button>}
         </div>
         {searching && <div className="mt-3">
           <div className="d-flex justify-content-between small text-secondary mb-1"><span>Progresso da busca</span><span>{current}/{total}</span></div>
