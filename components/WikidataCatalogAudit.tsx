@@ -137,6 +137,7 @@ interface Props {
 export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => {
   const [results, setResults] = useState<AuditResult[]>([]);
   const [isRunning, setIsRunning] = useState(false);
+  const [runningAuditFilter, setRunningAuditFilter] = useState<string | null>(null);
   const [isPaused, setIsPaused] = useState(false);
   const [progress, setProgress] = useState({ checked: 0, total: 0 });
   const [error, setError] = useState("");
@@ -183,6 +184,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     if (!hasClientAdminSession()) { setError("Entre com uma conta administradora autorizada para executar a auditoria."); return; }
     if (!candidates.length) { setError("O catálogo não possui registros para auditar."); return; }
 
+    setRunningAuditFilter(targetFilter);
     setIsRunning(true);
     setIsPaused(false);
     setError("");
@@ -322,6 +324,7 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
     } finally {
       activeRequestRef.current = null;
       setIsRunning(false);
+      setRunningAuditFilter(null);
       setIsPaused(false);
       pauseRef.current = false;
       cancelRef.current = false;
@@ -455,8 +458,8 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
         </div>
         <div className="d-flex flex-wrap gap-2">
           <button className="btn btn-info fw-bold d-flex align-items-center gap-2" onClick={() => { setFilter("all"); void runAudit("all"); }} disabled={isRunning}>
-            {isRunning ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
-            {results.length ? "Executar auditoria novamente" : "Iniciar auditoria completa"}
+            {isRunning && runningAuditFilter === "all" ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
+            {isRunning && runningAuditFilter === "all" ? "Auditoria completa em andamento…" : results.length ? "Executar auditoria novamente" : "Iniciar auditoria completa"}
           </button>
           <button
             className="btn btn-outline-info fw-bold d-flex align-items-center gap-2"
@@ -464,7 +467,10 @@ export const WikidataCatalogAudit: React.FC<Props> = ({ movies, onRefresh }) => 
             disabled={isRunning || auditFilter === "all"}
             title={auditFilter === "all" ? "Selecione uma situação específica" : "Executar somente a verificação selecionada"}
           >
-            <ShieldCheck size={16} /> Auditar situação selecionada
+            {isRunning && runningAuditFilter !== null && runningAuditFilter !== "all" ? <Loader2 size={16} className="animate-spin" /> : <ShieldCheck size={16} />}
+            {isRunning && runningAuditFilter !== null && runningAuditFilter !== "all"
+              ? `Auditando: ${classificationLabel[runningAuditFilter] || runningAuditFilter}`
+              : "Auditar situação selecionada"}
           </button>
           {isRunning && (
             <>
