@@ -174,7 +174,8 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
           return <div key={key} className="border border-secondary rounded p-3 bg-dark">
             <div className="d-flex flex-wrap justify-content-between gap-2">
               <div className="min-w-0">
-                <div className="fw-bold text-white">{movie.title}</div>
+                <div className="fw-bold text-white">{movie.originalTitle || movie.titlePt || movie.title}</div>
+                {(movie.title && movie.title !== (movie.originalTitle || movie.titlePt) ) && <div className="small text-secondary">{movie.title}</div>}
                 <div className="small text-secondary">{movie.year || 'Ano desconhecido'} · {movie.wikidataId || movie.id}</div>
                 {movie.videoUrl && <div className="small text-success text-break mt-1">Vídeo atual: {movie.videoUrl}</div>}
                 {statuses[key] && <div className="small text-info mt-1">{statuses[key]}</div>}
@@ -195,7 +196,10 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
                     <span className="badge bg-secondary me-2">{sourceLabel[candidate.source]}</span>
                     <span className="small text-white">{candidate.title}</span>
                     <div className="small text-secondary text-break mt-1">{candidate.url}</div>
-                    {candidate.pageUrl && <a href={candidate.pageUrl} target="_blank" rel="noreferrer" className="small text-info">Página de origem <ExternalLink size={11} /></a>}
+                    <div className="d-flex flex-wrap align-items-center gap-3 mt-1">
+                      {candidate.pageUrl && <a href={candidate.pageUrl} target="_blank" rel="noreferrer" className="small text-info">Página de origem <ExternalLink size={11} /></a>}
+                      {movie.wikidataId && /^Q\\d+$/i.test(movie.wikidataId) && <a href={`https://www.wikidata.org/wiki/${encodeURIComponent(movie.wikidataId)}`} target="_blank" rel="noreferrer" className="small text-info">Página no Wikidata <ExternalLink size={11} /></a>}
+                    </div>
                   </div>
                   <div className="d-flex flex-wrap gap-1">
                     <button type="button" className="btn btn-sm btn-outline-info" onClick={() => setPreview({ movie, candidate })}><Play size={13} className="me-1" /> Testar no player</button>
