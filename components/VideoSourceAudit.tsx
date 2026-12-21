@@ -87,7 +87,6 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
       else if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'youtu.be') source = 'youtube';
       else if (host === 'archive.org' || host === 'www.archive.org') source = 'archive';
       else if (host === 'commons.wikimedia.org' || host === 'upload.wikimedia.org') source = 'commons';
-      else if (/\.(mp4|m4v|webm|ogv|ogg)(?:$|[?#])/i.test(url.pathname + url.search)) source = 'archive';
       if (!source) throw new Error('Informe um link de vídeo de Archive, YouTube, Vimeo ou Wikimedia Commons.');
       const candidate: VideoSourceCandidate = { source, url: url.toString(), title: 'Link informado pelo administrador', confidence: 1 };
       setCandidates(prev => ({ ...prev, [key]: [...(prev[key] || []).filter(item => item.url !== candidate.url), candidate] }));
@@ -119,7 +118,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
         </div>
         <p className="small text-secondary mb-3">
           Pesquisa arquivos reproduzíveis (MP4, M4V, WebM, OGV e OGG) e links de player no Internet Archive, YouTube, Vimeo e Wikimedia Commons.
-          Os resultados são apenas candidatos: o administrador precisa testar e selecionar um link antes de gravá-lo no catálogo.
+          Os resultados são apenas candidatos: o administrador precisa testar e selecionar um link antes de gravá-lo no catálogo. O Vimeo não oferece busca pública por título sem credencial de API; por isso, a aba permite abrir a busca oficial e adicionar manualmente o link encontrado.
         </p>
         <div className="d-flex flex-wrap gap-2 align-items-center">
           <input className="form-control form-control-sm bg-dark text-white border-secondary" style={{ maxWidth: 320 }} value={query} onChange={e => setQuery(e.target.value)} placeholder="Pesquisar título ou QID…" />
@@ -160,6 +159,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
             <div className="d-flex flex-wrap gap-2 mt-2">
               <input className="form-control form-control-sm bg-black text-white border-secondary" style={{ minWidth: 240, maxWidth: 480 }} value={manualUrls[key] || ''} onChange={e => setManualUrls(prev => ({ ...prev, [key]: e.target.value }))} placeholder="Ou cole um link Vimeo / vídeo direto…" />
               <button type="button" className="btn btn-outline-light btn-sm" onClick={() => addManualCandidate(movie)}>Adicionar link</button>
+              <a className="btn btn-outline-secondary btn-sm" href={`https://vimeo.com/search?q=${encodeURIComponent([movie.originalTitle, movie.title, movie.year].filter(Boolean).join(" "))}`} target="_blank" rel="noreferrer">Pesquisar no Vimeo <ExternalLink size={11} /></a>
             </div>
             {found.length > 0 && <div className="d-flex flex-column gap-2 mt-3">
               {found.map((candidate, index) => <div key={candidate.url} className="rounded border border-secondary p-2">
