@@ -10,7 +10,8 @@ export type AdminTab =
   | 'pd_search'
   | 'wikidata_descriptions'
   | 'wikidata_audit'
-  | 'wikidata_titles';
+  | 'wikidata_titles'
+  | 'video_sources';
 
 export const normalizeWikiUsername = (raw: unknown): string =>
   String(raw || '')
