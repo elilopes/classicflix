@@ -16,6 +16,7 @@ const keyFor = (movie: Movie) => movie.wikidataId || movie.id;
 export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
   const [query, setQuery] = useState('');
   const [onlyMissing, setOnlyMissing] = useState(true);
+  const [verificationLimit, setVerificationLimit] = useState(100);
   const [candidates, setCandidates] = useState<CandidateMap>({});
   const [statuses, setStatuses] = useState<StatusMap>({});
   const [searching, setSearching] = useState(false);
@@ -50,13 +51,14 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
 
   const searchCatalog = async () => {
     if (!hasClientAdminSession()) { setError('Entre com a conta administradora para pesquisar fontes de vídeo.'); return; }
-    if (!targets.length) { setNotice('Não há produções correspondentes aos filtros atuais.'); return; }
+    const selectedTargets = targets.slice(0, Math.max(1, Math.min(10000, Math.floor(verificationLimit) || 1)));
+    if (!selectedTargets.length) { setNotice('Não há produções correspondentes aos filtros atuais.'); return; }
     setSearching(true); cancelRef.current = false; setError(''); setNotice('');
-    setCurrent(0); setTotal(targets.length);
+    setCurrent(0); setTotal(selectedTargets.length);
     let foundCount = 0;
     let scannedCount = 0;
     try {
-      for (const movie of targets) {
+      for (const movie of selectedTargets) {
         if (cancelRef.current) break;
         const key = keyFor(movie);
         setStatuses(prev => ({ ...prev, [key]: 'Pesquisando…' }));
@@ -74,7 +76,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
       }
       setNotice(cancelRef.current
         ? `Busca interrompida após ${scannedCount} produção(ões). ${foundCount} produção(ões) têm possíveis fontes; revise e aprove cada link individualmente.`
-        : `Busca concluída. ${foundCount} produção(ões) com possíveis fontes. Revise e aprove cada link individualmente.`);
+        : `Busca concluída: ${scannedCount} de ${targets.length} produção(ões) verificadas (limite configurado: ${selectedTargets.length}). ${foundCount} produção(ões) com possíveis fontes. Revise e aprove cada link individualmente.`);
     } finally {
       setSearching(false); cancelRef.current = false;
     }
@@ -131,9 +133,25 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
             <input className="form-check-input" type="checkbox" checked={onlyMissing} onChange={e => setOnlyMissing(e.target.checked)} />
             Somente produções sem vídeo cadastrado
           </label>
+          <label className="small text-secondary d-flex align-items-center gap-2">
+            Verificar
+            <input
+              type="number"
+              className="form-control form-control-sm bg-dark text-white border-secondary"
+              style={{ width: 92 }}
+              min={1}
+              max={10000}
+              step={1}
+              value={verificationLimit}
+              disabled={searching}
+              onChange={e => setVerificationLimit(Math.max(1, Math.min(10000, Number(e.target.value) || 1)))}
+              aria-label="Quantidade máxima de produções a verificar"
+            />
+            produções
+          </label>
           <button type="button" className="btn btn-info btn-sm d-flex align-items-center gap-2" onClick={() => void searchCatalog()} disabled={searching}>
             {searching ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
-            Pesquisar catálogo ({targets.length})
+            Pesquisar catálogo ({Math.min(targets.length, verificationLimit)})
           </button>
           {searching && <button type="button" className="btn btn-outline-warning btn-sm" onClick={() => { cancelRef.current = true; }}>Cancelar após a produção atual</button>}
         </div>
@@ -144,7 +162,7 @@ export const VideoSourceAudit: React.FC<Props> = ({ movies, onRefresh }) => {
       </div>
       {error && <div className="alert alert-danger py-2 small mb-0">{error}</div>}
       {notice && <div className="alert alert-success py-2 small mb-0">{notice}</div>}
-      <div className="small text-secondary">Exibindo {targets.length} produção(ões). A busca não altera automaticamente o link atualmente cadastrado.</div>
+      <div className="small text-secondary">Encontradas {targets.length} produção(ões) para os filtros. Serão verificadas até {Math.min(targets.length, verificationLimit)} por execução. A busca não altera automaticamente o link atualmente cadastrado.</div>
       <div className="d-flex flex-column gap-2" style={{ maxHeight: '58vh', overflowY: 'auto' }}>
         {targets.map(movie => {
           const key = keyFor(movie);
