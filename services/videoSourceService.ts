@@ -333,19 +333,54 @@ export const markMovieAsNoMedia = async (movie: Movie): Promise<void> => {
     movie.videoUrl = NO_MEDIA_VIDEO_URL;
 };
 
+/** Read the persisted video URLs for the selected QIDs from public.movies. */
+export const fetchSavedMovieVideoUrls = async (wikidataIds: string[]): Promise<Record<string, string>> => {
+    const qids = [...new Set(wikidataIds.map(id => String(id || '').trim().toUpperCase()).filter(id => /^Q[1-9]\\d*$/.test(id)))];
+    if (!qids.length) return {};
+    const supabase = await getSupabase();
+    if (!supabase) throw new Error('Supabase indisponível para verificar os links salvos.');
+    const result: Record<string, string> = {};
+    // Keep requests bounded for large catalog selections.
+    for (let offset = 0; offset < qids.length; offset += 500) {
+        const batch = qids.slice(offset, offset + 500);
+        const { data, error } = await supabase.from('movies').select('wikidataid, videourl').in('wikidataid', batch);
+        if (error) throw new Error(`Falha ao consultar videourl no Supabase: ${error.message}`);
+        for (const row of data || []) {
+            const qid = String(row.wikidataid || '').trim().toUpperCase();
+            const url = String(row.videourl || '').trim();
+            if (qid && url) result[qid] = url;
+        }
+    }
+    return result;
+};
+
 /** Persist only the exact URL explicitly selected by the administrator. */
 export const saveSelectedMovieVideoSource = async (movie: Movie, candidate: VideoSourceCandidate): Promise<void> => {
     const parsed = new URL(candidate.url);
     if (parsed.protocol !== 'https:') throw new Error('A fonte de vídeo precisa utilizar HTTPS.');
     const allowed = ['archive.org', 'www.archive.org', 'commons.wikimedia.org', 'upload.wikimedia.org', 'youtube.com', 'www.youtube.com', 'youtu.be', 'vimeo.com', 'www.vimeo.com', 'player.vimeo.com'];
     if (!allowed.includes(parsed.hostname.toLowerCase())) throw new Error('Domínio de vídeo não permitido.');
-    await persistVideoSource({
-        movie,
-        directUrl: candidate.url,
-        archiveId: candidate.archiveId,
-        commons: candidate.source === 'commons' ? candidate.url : undefined,
-        youtube: candidate.source === 'youtube' ? candidate.url : undefined,
-    });
+    // Write only movies.videourl. The previous generic movie updater also rewrote
+    // unrelated columns and did not verify that a row matched the QID.
+    const supabase = await getSupabase();
+    if (!supabase) throw new Error('Supabase indisponível. A fonte não foi salva.');
+    const qid = String(movie.wikidataId || '').trim().toUpperCase();
+    if (!/^Q[1-9]\\d*$/.test(qid)) throw new Error('QID inválido; não foi possível identificar a produção no Supabase.');
+
+    const { data, error } = await supabase
+        .from('movies')
+        .update({ videourl: candidate.url })
+        .ilike('wikidataid', qid)
+        .select('wikidataid, videourl')
+        .maybeSingle();
+
+    if (error) throw new Error(`Falha ao gravar videourl para ${qid}: ${error.message}`);
+    if (!data || String(data.videourl || '').trim() !== candidate.url) {
+        throw new Error(`O Supabase não confirmou a gravação de videourl para ${qid}. Verifique permissões de UPDATE/RLS e se o QID existe na tabela movies.`);
+    }
+
+    // Reflect the approved source in memory only after Supabase confirms it.
+    movie.videoUrl = data.videourl;
 };
 
 export const findAndSaveMovieVideoSource = async (movie: Movie): Promise<SearchVideoResult> => {
